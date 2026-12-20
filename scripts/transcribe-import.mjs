@@ -1,10 +1,12 @@
 #!/usr/bin/env node
-// Local BYOK audio diarization & transcript import CLI for OpenInterviewer.
+// Local BYOK audio diarization & batch transcript import CLI for OpenInterviewer.
 //
 // Transcribes and diarizes local interview audio with the researcher's own
-// Gemini or OpenAI API key, writes a clean diarized JSON file for the browser
-// importer (--out), previews detected speakers and offsets (--dry-run), or
-// pushes directly into an OpenInterviewer study via /mcp (--import).
+// Gemini or OpenAI API key, parses pre-diarized transcripts (.vtt, .srt, .md,
+// .txt, .json, .jsonl), writes browser-ready diarized JSON files (--out /
+// --out-dir), previews detected speakers and offsets (--dry-run), or pushes
+// single or batch imports directly into an OpenInterviewer study via /mcp
+// (--import, plus optional --request-reading).
 //
 // Zero extra npm dependencies: uses Node built-ins plus dynamic imports of
 // `@google/genai` and `openai` already installed in the repository.
@@ -12,7 +14,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -23,13 +25,12 @@ export const OPENAI_AUDIO_CHAT_MODEL = 'gpt-audio-1.5';
 export const OPENAI_DIARIZE_SUNSET_ISO = '2027-02-26';
 export const OPENAI_MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 export const MCP_MAX_BODY_BYTES = 2 * 1024 * 1024;
-export const MAX_ANSWER_CHARS = 20_000;
+export const MCP_BATCH_TARGET_BODY_BYTES = Math.floor(1.6 * 1024 * 1024);
+export const MAX_BATCH_IMPORT_ITEMS = 50;
+export const MCP_MAX_JSONRPC_BATCH = 16;
 export const MAX_IMPORTED_TRANSCRIPT_CHARS = 400_000;
-export const MAX_SOURCE_LABEL_CHARS = 500;
-export const MAX_SPEAKER_LABEL_CHARS = 200;
 
 export const INTERVIEW_LANGUAGES = Object.freeze(['en', 'zh', 'fr', 'ja', 'ko', 'es']);
-export const SPEAKER_ROLES = Object.freeze(['interviewer', 'participant', 'omit']);
 export const SUPPORTED_PROVIDERS = Object.freeze(['gemini', 'openai']);
 
 export const SUPPORTED_AUDIO_MIME_TYPES = Object.freeze({
@@ -44,9 +45,6 @@ export const SUPPORTED_AUDIO_MIME_TYPES = Object.freeze({
 });
 
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]+/g;
-const CUE_TIMING_RE =
-  /^((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})[ \t]*-->[ \t]*((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{3})(?:[ \t]+.*)?$/;
-const VOICE_OPEN_TAG_RE = /<v(?:\.[^ \t>]+)*[ \t]+([^>]+)>/gi;
 const COMPACT_JWS_RE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_DATETIME_RE =
@@ -62,14 +60,62 @@ const SECRET_CLI_FLAGS = new Set([
   '--client-secret',
 ]);
 
-export const USAGE = `Usage: node scripts/transcribe-import.mjs [audio-file] [options]
+// ---------- Shared import modules (src/lib/import/{timestamps,parseTranscript}.ts) ----------
 
-Inputs (provide exactly one)
-  <audio-file>                Raw audio file (${Object.keys(SUPPORTED_AUDIO_MIME_TYPES).join(', ')})
-  --input-transcript <path>   Pre-diarized JSON, JSONL, WebVTT (.vtt), or SubRip (.srt)
-                              (skips paid audio transcription)
+async function loadImportModules() {
+  const listeners = process.listeners('warning');
+  process.removeAllListeners('warning');
+  process.on('warning', (warning) => {
+    if (warning?.code === 'MODULE_TYPELESS_PACKAGE_JSON') return;
+    if (warning?.name === 'ExperimentalWarning' && /type stripping/i.test(String(warning.message))) return;
+    for (const listener of listeners) listener(warning);
+  });
+  try {
+    const [timestamps, parseTranscript] = await Promise.all([
+      import('../src/lib/import/timestamps.ts'),
+      import('../src/lib/import/parseTranscript.ts'),
+    ]);
+    return { timestamps, parseTranscript };
+  } finally {
+    await new Promise((resolve) => process.nextTick(resolve));
+    process.removeAllListeners('warning');
+    for (const listener of listeners) process.on('warning', listener);
+  }
+}
 
-Transcription options (audio input only)
+const { timestamps: TIMESTAMPS_MOD, parseTranscript: PARSE_TRANSCRIPT_MOD } = await loadImportModules();
+
+export const {
+  MAX_RECORDING_OFFSET_MS,
+  formatRecordingOffset,
+  isValidRecordingOffsetMs,
+  millisToRecordingOffsetMs,
+  parseRecordingTimestampMs,
+  secondsToRecordingOffsetMs,
+} = TIMESTAMPS_MOD;
+
+export const {
+  MAX_SOURCE_LABEL_CHARS,
+  SPEAKER_ROLES,
+  TRANSCRIPT_FILE_EXTENSIONS,
+  formatHintFromFileName,
+  isTranscriptFileName,
+  mergeImportedSegments,
+  parseTranscriptSource,
+  recognizedSpeakerRole,
+  resolveSpeakerRoles,
+} = PARSE_TRANSCRIPT_MOD;
+
+export const USAGE = `Usage: node scripts/transcribe-import.mjs [path...] [options]
+
+Inputs (provide one or more audio files, transcript files, or directories)
+  <path...>                   Audio files (${Object.keys(SUPPORTED_AUDIO_MIME_TYPES).join(', ')}),
+                              transcript files (${TRANSCRIPT_FILE_EXTENSIONS.join(', ')}),
+                              or directories containing supported files (flat scan)
+  --input-transcript <path>   Explicit pre-diarized transcript path (flag may be repeated;
+                              skips paid audio transcription)
+
+Transcription options (audio inputs only)
   --provider <gemini|openai>  Transcription provider (defaults to gemini when GEMINI_API_KEY
                               is set, else openai when OPENAI_API_KEY is set)
   --model <modelId>           Override provider model
@@ -82,16 +128,24 @@ Transcription options (audio input only)
 Output & import modes
   --dry-run                   Print detected speakers, turn counts, offsets, and sample turns
                               without pushing to OpenInterviewer
-  --out <file.json>           Write diarized JSON ({ sourceLabel, turns }) ready to drag into
-                              the browser "Import transcript" form (no CLI auth needed)
+  --out <file.json>           Write diarized JSON ({ sourceLabel, turns }) for a single input
+                              ready to drag into the browser "Import transcript" form
+  --out-dir <dir>             Write <stem>.diarized.json files into <dir> for 1 or many inputs
   --import                    Import directly into an OpenInterviewer study via /mcp
+                              (single input uses importInterview; batches use importInterviews)
+  --request-reading           With --import (not --dry-run), queue initial readings via /mcp
+                              JSON-RPC batches (up to ${MCP_MAX_JSONRPC_BATCH} per POST)
 
 Import options (required with --import unless --dry-run is set)
   --url <https://host>        OpenInterviewer installation base URL
   --study <studyId>           Target study ID
   --language <code>           One of: ${INTERVIEW_LANGUAGES.join(', ')}
   --map <spec>                Speaker mapping, e.g. "Speaker 1=interviewer,Speaker 2=participant"
-                              Roles: interviewer, participant, omit (flag may be repeated)
+                              Roles: interviewer, participant, omit (flag may be repeated;
+                              recognized role labels like Interviewer/Participant/访谈者/受访者
+                              resolve automatically without --map)
+  --auto-map                  Assign remaining opaque speakers positionally (first unmatched ->
+                              interviewer, others -> participant; single speaker -> participant)
   --conducted-at <ISO-date>   Optional date conducted (YYYY-MM-DD or full ISO-8601 timestamp)
   --source <label>            Optional source note (transcriber provenance is appended for audio)
 
@@ -109,34 +163,6 @@ Privacy & Data Flow
   block immediately after transcription finishes or fails.
 `;
 
-// ---------- Recording offset timestamps (from src/lib/import/timestamps.ts) ----------
-
-async function loadTimestamps() {
-  const listeners = process.listeners('warning');
-  process.removeAllListeners('warning');
-  process.on('warning', (warning) => {
-    if (warning?.code === 'MODULE_TYPELESS_PACKAGE_JSON') return;
-    if (warning?.name === 'ExperimentalWarning' && /type stripping/i.test(String(warning.message))) return;
-    for (const listener of listeners) listener(warning);
-  });
-  try {
-    return await import('../src/lib/import/timestamps.ts');
-  } finally {
-    await new Promise((resolve) => process.nextTick(resolve));
-    process.removeAllListeners('warning');
-    for (const listener of listeners) process.on('warning', listener);
-  }
-}
-
-export const {
-  MAX_RECORDING_OFFSET_MS,
-  formatRecordingOffset,
-  isValidRecordingOffsetMs,
-  millisToRecordingOffsetMs,
-  parseRecordingTimestampMs,
-  secondsToRecordingOffsetMs,
-} = await loadTimestamps();
-
 // ---------- Helpers & Validation ----------
 
 function cleanSingleLine(raw, maxChars) {
@@ -146,6 +172,12 @@ function cleanSingleLine(raw, maxChars) {
 
 function isPlainRecord(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function isAudioFileName(filePath) {
+  const base = path.basename(String(filePath ?? '').trim());
+  const ext = path.extname(base).toLowerCase();
+  return ext.length > 0 && base.length > ext.length && Object.hasOwn(SUPPORTED_AUDIO_MIME_TYPES, ext);
 }
 
 export function mimeTypeForAudioPath(filePath) {
@@ -304,10 +336,13 @@ export function parseCliArgs(argv, env = process.env) {
         help: { type: 'boolean', short: 'h', default: false },
         provider: { type: 'string' },
         model: { type: 'string' },
-        'input-transcript': { type: 'string' },
+        'input-transcript': { type: 'string', multiple: true },
         'dry-run': { type: 'boolean', default: false },
         out: { type: 'string' },
+        'out-dir': { type: 'string' },
         import: { type: 'boolean', default: false },
+        'request-reading': { type: 'boolean', default: false },
+        'auto-map': { type: 'boolean', default: false },
         url: { type: 'string' },
         study: { type: 'string' },
         language: { type: 'string' },
@@ -327,23 +362,44 @@ export function parseCliArgs(argv, env = process.env) {
     return { help: true };
   }
 
-  if (positionals.length > 1) {
-    throw new Error(`Expected at most one audio file path, got ${positionals.length}.`);
+  const inputTranscriptPaths = (values['input-transcript'] ?? []).map((p) => p.trim()).filter(Boolean);
+  const inputs = [
+    ...positionals.map((p) => ({ path: p, explicitTranscript: false })),
+    ...inputTranscriptPaths.map((p) => ({ path: p, explicitTranscript: true })),
+  ];
+
+  if (inputs.length === 0) {
+    throw new Error(
+      'Provide at least one audio file, transcript file, directory, or --input-transcript <path>. Run with --help for usage.',
+    );
   }
 
-  const audioPath = positionals[0] ?? null;
-  const inputTranscriptPath = values['input-transcript'] ?? null;
-
-  if (audioPath && inputTranscriptPath) {
-    throw new Error('Provide either an audio file OR --input-transcript, not both.');
+  if (values.out && values['out-dir']) {
+    throw new Error('Choose either --out <file.json> or --out-dir <dir>, not both.');
   }
-  if (!audioPath && !inputTranscriptPath) {
-    throw new Error('Provide an audio file path or --input-transcript <path>. Run with --help for usage.');
+  if (values.out && inputs.length > 1) {
+    throw new Error('--out writes a single diarized JSON file; use --out-dir <dir> when processing multiple inputs.');
   }
 
+  const singleInput = inputs.length === 1 ? inputs[0] : null;
+  const audioPath =
+    singleInput && !singleInput.explicitTranscript && isAudioFileName(singleInput.path)
+      ? singleInput.path
+      : null;
   const audioMimeType = audioPath ? mimeTypeForAudioPath(audioPath) : null;
-  const provider = audioPath ? resolveDefaultProvider(values.provider, env) : null;
-  const model = audioPath
+  const inputTranscriptPath =
+    singleInput && (singleInput.explicitTranscript || isTranscriptFileName(singleInput.path))
+      ? singleInput.path
+      : inputTranscriptPaths.length === 1 && positionals.length === 0
+        ? inputTranscriptPaths[0]
+        : null;
+
+  const mayContainAudio =
+    Boolean(values.provider) ||
+    Boolean(values.model) ||
+    inputs.some((item) => !item.explicitTranscript && !isTranscriptFileName(item.path));
+  const provider = mayContainAudio ? resolveDefaultProvider(values.provider, env) : null;
+  const model = mayContainAudio
     ? (values.model?.trim() || (provider === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_GEMINI_MODEL))
     : null;
 
@@ -361,8 +417,12 @@ export function parseCliArgs(argv, env = process.env) {
     throw new Error('Choose either --token-stdin or --use-cloudflared, not both.');
   }
 
+  if (values['request-reading'] && !values.import) {
+    throw new Error('--request-reading requires --import.');
+  }
+
   const doImport = Boolean(values.import) && !values['dry-run'];
-  const doDryRun = Boolean(values['dry-run']) || (!values.out && !values.import);
+  const doDryRun = Boolean(values['dry-run']) || (!values.out && !values['out-dir'] && !values.import);
 
   let installationUrl = null;
   if (values.url !== undefined) {
@@ -372,9 +432,6 @@ export function parseCliArgs(argv, env = process.env) {
   if (values.import) {
     if (!values.language) {
       throw new Error('--import requires --language <en|zh|fr|ja|ko|es>.');
-    }
-    if (!speakerMapping || Object.keys(speakerMapping).length === 0) {
-      throw new Error('--import requires --map "Speaker 1=interviewer,Speaker 2=participant".');
     }
     if (doImport) {
       if (!installationUrl) {
@@ -388,15 +445,20 @@ export function parseCliArgs(argv, env = process.env) {
 
   return {
     help: false,
+    inputs,
     audioPath,
     audioMimeType,
     inputTranscriptPath,
+    inputTranscriptPaths,
     provider,
     model,
     dryRun: doDryRun,
     outPath: values.out ?? null,
+    outDir: values['out-dir'] ?? null,
     importMode: Boolean(values.import),
     shouldPush: doImport,
+    requestReading: Boolean(values['request-reading']) && doImport,
+    autoMap: Boolean(values['auto-map']),
     installationUrl,
     studyId: values.study?.trim() ?? null,
     language: values.language ?? null,
@@ -408,321 +470,122 @@ export function parseCliArgs(argv, env = process.env) {
   };
 }
 
-// ---------- Pre-diarized transcript parsing (JSON / JSONL / VTT / SRT) ----------
+/**
+ * Expands positional files, directories (flat lexicographical scan), and explicit
+ * `--input-transcript` paths into an ordered, deduplicated list of typed inputs.
+ *
+ * @param {Array<string | { path: string; explicitTranscript?: boolean }>} inputSpecs
+ * @returns {Promise<Array<{ kind: 'audio'; path: string; mimeType: string } | { kind: 'transcript'; path: string }>>}
+ */
+export async function resolveInputFiles(inputSpecs) {
+  const resolved = [];
+  const seenAbsolutePaths = new Set();
 
-const JSON_MS_FIELDS = ['offsetMs', 'offset_ms', 'start_ms', 'startMs'];
-const JSON_START_FIELDS = ['start', 'startTime', 'start_time'];
-const JSON_TIMESTAMP_FIELDS = ['timestamp', 'time'];
-
-function extractJsonTiming(record) {
-  let timestamp = null;
-  for (const key of JSON_TIMESTAMP_FIELDS) {
-    const raw = record[key];
-    if (typeof raw === 'string' && raw.trim().length > 0) {
-      timestamp = raw.trim();
-      break;
-    }
-  }
-
-  let offsetMs = null;
-  for (const key of JSON_MS_FIELDS) {
-    const value = record[key];
-    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-      const parsed = millisToRecordingOffsetMs(value);
-      if (parsed !== null) {
-        offsetMs = parsed;
-        break;
-      }
-    }
-  }
-
-  if (offsetMs === null) {
-    for (const key of JSON_START_FIELDS) {
-      const value = record[key];
-      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
-        const parsed = secondsToRecordingOffsetMs(value);
-        if (parsed !== null) {
-          offsetMs = parsed;
-          break;
-        }
-      } else if (typeof value === 'string' && value.trim().length > 0) {
-        const parsed = parseRecordingTimestampMs(value);
-        if (parsed !== null) {
-          offsetMs = parsed;
-          if (timestamp === null) timestamp = value.trim();
-          break;
-        }
-      }
-    }
-  }
-
-  if (offsetMs === null) {
-    for (const key of JSON_TIMESTAMP_FIELDS) {
-      const raw = record[key];
-      if (typeof raw === 'string' && raw.trim().length > 0) {
-        const parsed = parseRecordingTimestampMs(raw);
-        if (parsed !== null) {
-          offsetMs = parsed;
-          break;
-        }
-      }
-    }
-  }
-
-  if (timestamp === null && offsetMs !== null) {
-    timestamp = formatRecordingOffset(offsetMs);
-  }
-
-  return { timestamp, offsetMs };
-}
-
-function normalizeJsonTurn(record) {
-  if (!isPlainRecord(record)) {
-    throw new Error('Transcript JSON entries must be objects.');
-  }
-  let speaker;
-  if (record.speaker !== undefined && record.speaker !== null) {
-    if (typeof record.speaker !== 'string' || record.speaker.trim().length === 0) {
-      throw new Error('Each turn object must carry a non-empty "speaker" or "role" string.');
-    }
-    speaker = record.speaker.trim();
-  } else if (record.role !== undefined && record.role !== null) {
-    if (typeof record.role !== 'string' || record.role.trim().length === 0) {
-      throw new Error('Each turn object must carry a non-empty "speaker" or "role" string.');
-    }
-    speaker = record.role.trim();
-  } else {
-    speaker = 'Unknown';
-  }
-
-  const rawText =
-    typeof record.text === 'string'
-      ? record.text
-      : typeof record.content === 'string'
-        ? record.content
-        : null;
-  if (rawText === null) {
-    throw new Error('Each turn object must carry a "text" or "content" string.');
-  }
-
-  const text = rawText.trim();
-  if (!text) return null;
-  const { timestamp, offsetMs } = extractJsonTiming(record);
-  return { speaker, text, timestamp, offsetMs };
-}
-
-function extractJsonList(parsed) {
-  if (Array.isArray(parsed)) return parsed;
-  if (isPlainRecord(parsed)) {
-    for (const key of ['turns', 'messages', 'utterances', 'segments']) {
-      if (Array.isArray(parsed[key])) return parsed[key];
-    }
-    if ('speaker' in parsed || 'role' in parsed) return [parsed];
-  }
-  throw new Error(
-    'Transcript JSON must be an array of turn objects or an object with a "turns", "messages", "utterances", or "segments" array.',
-  );
-}
-
-function decodeHtmlEntities(input) {
-  return input
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&amp;/gi, '&');
-}
-
-function cleanCueText(input) {
-  const withoutTags = input
-    .replace(/<\d{1,2}:\d{2}:\d{2}[.,]\d{3}>/g, '')
-    .replace(/<\/?[A-Za-z][^>]*>/g, '');
-  return decodeHtmlEntities(withoutTags)
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .join('\n')
-    .trim();
-}
-
-function extractCaptionSpeakerPrefix(line) {
-  const candidate = line.replace(/^[-–—][ \t]+/, '').trim();
-  const match = /^([^:\uFF1A\n]{1,64})(?::|\uFF1A)[ \t]*(.*)$/.exec(candidate);
-  if (!match) return null;
-  const speaker = match[1].trim();
-  if (!speaker || /^\d+(?::\d+)*$/.test(speaker) || /^(?:https?|ftp)$/i.test(speaker)) return null;
-  return { speaker, text: match[2].trim() };
-}
-
-function appendCaptionCue(payload, timestamp, state, out) {
-  const offsetMs = parseRecordingTimestampMs(timestamp);
-  VOICE_OPEN_TAG_RE.lastIndex = 0;
-  const tags = [];
-  let match;
-  while ((match = VOICE_OPEN_TAG_RE.exec(payload)) !== null) {
-    tags.push({ start: match.index, contentStart: match.index + match[0].length, rawSpeaker: match[1] });
-  }
-
-  if (tags.length > 0) {
-    for (let i = 0; i < tags.length; i += 1) {
-      const tag = tags[i];
-      const end = i + 1 < tags.length ? tags[i + 1].start : payload.length;
-      const speaker = cleanCueText(tag.rawSpeaker) || 'Unknown';
-      state.currentSpeaker = speaker;
-      const text = cleanCueText(payload.slice(tag.contentStart, end).replace(/<\/v>/gi, ''));
-      if (text) out.push({ speaker, text, timestamp, offsetMs });
-    }
-    return;
-  }
-
-  const cleaned = cleanCueText(payload);
-  if (!cleaned) return;
-  let activeSpeaker = null;
-  let buffer = [];
-  const flush = () => {
-    if (activeSpeaker !== null && buffer.length > 0) {
-      const text = buffer.join('\n').trim();
-      if (text) out.push({ speaker: activeSpeaker, text, timestamp, offsetMs });
-    }
-    buffer = [];
+  const pushUnique = (entry) => {
+    const abs = path.resolve(entry.path);
+    if (seenAbsolutePaths.has(abs)) return;
+    seenAbsolutePaths.add(abs);
+    resolved.push(entry);
   };
-  for (const line of cleaned.split('\n')) {
-    const prefixed = extractCaptionSpeakerPrefix(line);
-    if (prefixed) {
-      flush();
-      activeSpeaker = prefixed.speaker;
-      state.currentSpeaker = prefixed.speaker;
-      if (prefixed.text) buffer.push(prefixed.text);
-    } else {
-      if (activeSpeaker === null) activeSpeaker = state.currentSpeaker ?? 'Unknown';
-      buffer.push(line);
-    }
-  }
-  flush();
-}
 
-function parseVttOrSrt(normalized, format) {
-  const lines = normalized.replace(/^[ \t]+$/gm, '').split('\n');
-  const out = [];
-  const state = { currentSpeaker: null };
+  for (const rawSpec of inputSpecs) {
+    const spec = typeof rawSpec === 'string' ? { path: rawSpec, explicitTranscript: false } : rawSpec;
+    const specPath = spec.path;
+    const info = await stat(specPath);
 
-  if (format === 'vtt') {
-    const blocks = normalized.replace(/^[ \t]+$/gm, '').trim().split(/\n{2,}/);
-    if (blocks.length === 0 || !/^WEBVTT(?:[ \t].*)?(?:\n|$)/.test(blocks[0])) {
-      throw new Error('WebVTT input must begin with a WEBVTT header.');
-    }
-    for (let i = 1; i < blocks.length; i += 1) {
-      const block = blocks[i].trim();
-      if (!block || /^(?:NOTE|STYLE|REGION)(?:[ \t\n]|$)/.test(block)) continue;
-      const blockLines = block.split('\n');
-      const timingIdx = blockLines.findIndex((l) => CUE_TIMING_RE.test(l.trim()));
-      if (timingIdx === -1) continue;
-      const timingMatch = CUE_TIMING_RE.exec(blockLines[timingIdx].trim());
-      if (!timingMatch) continue;
-      const payload = blockLines.slice(timingIdx + 1).join('\n').trim();
-      if (payload) appendCaptionCue(payload, timingMatch[1], state, out);
-    }
-  } else {
-    const timingIndices = [];
-    for (let i = 0; i < lines.length; i += 1) {
-      if (CUE_TIMING_RE.test(lines[i].trim())) timingIndices.push(i);
-    }
-    if (timingIndices.length === 0) {
-      throw new Error('SubRip input contains no valid cue timing lines.');
-    }
-    for (let k = 0; k < timingIndices.length; k += 1) {
-      const idx = timingIndices[k];
-      const timingMatch = CUE_TIMING_RE.exec(lines[idx].trim());
-      if (!timingMatch) continue;
-      let end = k + 1 < timingIndices.length ? timingIndices[k + 1] : lines.length;
-      if (k + 1 < timingIndices.length && end - 1 > idx && /^\d+$/.test(lines[end - 1].trim())) {
-        end -= 1;
+    if (info.isDirectory()) {
+      if (spec.explicitTranscript) {
+        throw new Error(`--input-transcript expects a transcript file path, not a directory ("${specPath}").`);
       }
-      const payload = lines.slice(idx + 1, end).join('\n').trim();
-      if (payload) appendCaptionCue(payload, timingMatch[1], state, out);
+      const dirEntries = await readdir(specPath, { withFileTypes: true });
+      dirEntries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+      let matchedInDir = 0;
+      for (const entry of dirEntries) {
+        if (!entry.isFile() || entry.name.startsWith('.')) continue;
+        const fullPath = path.join(specPath, entry.name);
+        if (isAudioFileName(entry.name)) {
+          pushUnique({ kind: 'audio', path: fullPath, mimeType: mimeTypeForAudioPath(fullPath) });
+          matchedInDir += 1;
+        } else if (isTranscriptFileName(entry.name)) {
+          pushUnique({ kind: 'transcript', path: fullPath });
+          matchedInDir += 1;
+        }
+      }
+      if (matchedInDir === 0) {
+        throw new Error(
+          `Directory "${specPath}" contains no supported audio (${Object.keys(SUPPORTED_AUDIO_MIME_TYPES).join(', ')}) or transcript (${TRANSCRIPT_FILE_EXTENSIONS.join(', ')}) files.`,
+        );
+      }
+      continue;
+    }
+
+    if (!info.isFile()) {
+      throw new Error(`Input path is not a regular file or directory: "${specPath}".`);
+    }
+
+    if (spec.explicitTranscript) {
+      pushUnique({ kind: 'transcript', path: specPath });
+    } else if (isAudioFileName(specPath)) {
+      pushUnique({ kind: 'audio', path: specPath, mimeType: mimeTypeForAudioPath(specPath) });
+    } else if (isTranscriptFileName(specPath)) {
+      pushUnique({ kind: 'transcript', path: specPath });
+    } else {
+      throw new Error(
+        `Unsupported file "${specPath}". Supported audio: ${Object.keys(SUPPORTED_AUDIO_MIME_TYPES).join(', ')}; supported transcripts: ${TRANSCRIPT_FILE_EXTENSIONS.join(', ')}.`,
+      );
     }
   }
 
-  if (out.length === 0) {
-    throw new Error(`No speaker turns with text were found in the ${format.toUpperCase()} transcript.`);
+  if (resolved.length === 0) {
+    throw new Error('No supported audio or transcript files were found.');
   }
-  return out;
+
+  return resolved;
 }
+
+/**
+ * Computes `<stem>.diarized.json` output paths under `outDir`, disambiguating
+ * duplicate stems (case-insensitively) as `<stem>-2.diarized.json`, `<stem>-3.diarized.json`, etc.
+ *
+ * @param {string[]} inputPaths
+ * @param {string} outDir
+ * @returns {string[]}
+ */
+export function assignOutDirPaths(inputPaths, outDir) {
+  const used = new Set();
+  return inputPaths.map((inputPath) => {
+    const ext = path.extname(inputPath);
+    const stem = path.basename(inputPath, ext) || 'transcript';
+    let candidate = `${stem}.diarized.json`;
+    let suffix = 2;
+    while (used.has(candidate.toLowerCase())) {
+      candidate = `${stem}-${suffix}.diarized.json`;
+      suffix += 1;
+    }
+    used.add(candidate.toLowerCase());
+    return path.join(outDir, candidate);
+  });
+}
+
+// ---------- Pre-diarized transcript parsing (delegated to src/lib/import/parseTranscript.ts) ----------
 
 export function parsePreDiarizedTranscript(rawText, filePath = '') {
-  const normalized = String(rawText ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  const trimmed = normalized.trim();
-  if (!trimmed) {
-    throw new Error('Input transcript is empty.');
+  const formatHint = formatHintFromFileName(filePath);
+  const parsed = parseTranscriptSource(
+    String(rawText ?? ''),
+    formatHint !== undefined ? { formatHint } : undefined,
+  );
+  if (!parsed.ok) {
+    const prefix = filePath ? `Unable to parse transcript "${filePath}": ` : '';
+    throw new Error(`${prefix}${parsed.error}`);
   }
-
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.vtt' || /^WEBVTT(?:[ \t\n]|$)/.test(trimmed)) {
-    return { format: 'vtt', fileSourceLabel: null, segments: parseVttOrSrt(normalized, 'vtt') };
-  }
-  if (
-    ext === '.srt' ||
-    /^(?:\d+[ \t]*\n)?\d{1,2}:\d{2}:\d{2}[,.]\d{3}[ \t]*-->[ \t]*\d{1,2}:\d{2}:\d{2}[,.]\d{3}/.test(
-      trimmed,
-    )
-  ) {
-    return { format: 'srt', fileSourceLabel: null, segments: parseVttOrSrt(normalized, 'srt') };
-  }
-
-  if (ext === '.jsonl') {
-    const lines = trimmed
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0);
-    const segments = [];
-    for (let i = 0; i < lines.length; i += 1) {
-      let parsed;
-      try {
-        parsed = JSON.parse(lines[i]);
-      } catch {
-        throw new Error(`Input JSONL line ${i + 1} is not valid JSON.`);
-      }
-      for (const entry of extractJsonList(parsed)) {
-        const turn = normalizeJsonTurn(entry);
-        if (turn) segments.push(turn);
-      }
-    }
-    if (segments.length === 0) throw new Error('No speaker turns with text were found in the JSONL transcript.');
-    return { format: 'jsonl', fileSourceLabel: null, segments };
-  }
-
-  let parsed;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    // Retry as JSONL when multiple JSON object lines are present.
-    const lines = trimmed
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0);
-    if (lines.length >= 2 && lines[0].startsWith('{')) {
-      return parsePreDiarizedTranscript(trimmed, 'transcript.jsonl');
-    }
-    throw new Error(
-      `Unable to parse pre-diarized transcript "${filePath || '(input)'}". Supported formats: JSON, JSONL, WebVTT (.vtt), SubRip (.srt).`,
-    );
-  }
-
-  const fileSourceLabel =
-    isPlainRecord(parsed) && typeof parsed.sourceLabel === 'string' && parsed.sourceLabel.trim().length > 0
-      ? cleanSingleLine(parsed.sourceLabel, MAX_SOURCE_LABEL_CHARS)
-      : null;
-
-  const segments = [];
-  for (const entry of extractJsonList(parsed)) {
-    const turn = normalizeJsonTurn(entry);
-    if (turn) segments.push(turn);
-  }
-  if (segments.length === 0) {
-    throw new Error('No speaker turns with text were found in the JSON transcript.');
-  }
-  return { format: 'json', fileSourceLabel, segments };
+  return {
+    format: parsed.format,
+    fileSourceLabel: parsed.sourceLabel,
+    speakers: parsed.speakers,
+    segments: parsed.segments,
+  };
 }
 
 // ---------- Gemini BYOK Diarization ----------
@@ -794,31 +657,30 @@ function parseDiarizedJsonText(rawText, providerLabel) {
     throw new Error(`${providerLabel} returned an empty transcription response.`);
   }
   const trimmed = rawText.trim();
-  let parsed;
+  let jsonSlice = trimmed;
   try {
-    parsed = JSON.parse(trimmed);
+    JSON.parse(trimmed);
   } catch {
     const start = trimmed.search(/[\[{]/);
     const end = Math.max(trimmed.lastIndexOf('}'), trimmed.lastIndexOf(']'));
     if (start === -1 || end <= start) {
       throw new Error(`${providerLabel} returned malformed JSON for diarized utterances.`);
     }
+    jsonSlice = trimmed.slice(start, end + 1);
     try {
-      parsed = JSON.parse(trimmed.slice(start, end + 1));
+      JSON.parse(jsonSlice);
     } catch {
       throw new Error(`${providerLabel} returned malformed JSON for diarized utterances.`);
     }
   }
-  const list = extractJsonList(parsed);
-  const segments = [];
-  for (const item of list) {
-    const turn = normalizeJsonTurn(item);
-    if (turn) segments.push(turn);
+  const parsed = parseTranscriptSource(jsonSlice, { formatHint: 'json' });
+  if (!parsed.ok) {
+    if (parsed.reason === 'no-turns') {
+      throw new Error(`${providerLabel} transcription contained no non-empty speaker utterances.`);
+    }
+    throw new Error(`${providerLabel} returned invalid diarized utterances: ${parsed.error}`);
   }
-  if (segments.length === 0) {
-    throw new Error(`${providerLabel} transcription contained no non-empty speaker utterances.`);
-  }
-  return segments;
+  return parsed.segments;
 }
 
 export function parseGeminiDiarizationResponse(rawText) {
@@ -967,15 +829,14 @@ export function parseOpenAIDiarizationResponse(response) {
   if (!isPlainRecord(response) || !Array.isArray(response.segments)) {
     throw new Error('OpenAI diarization response did not include a "segments" array.');
   }
-  const segments = [];
-  for (const item of response.segments) {
-    const turn = normalizeJsonTurn(item);
-    if (turn) segments.push(turn);
+  const parsed = parseTranscriptSource(JSON.stringify({ segments: response.segments }), { formatHint: 'json' });
+  if (!parsed.ok) {
+    if (parsed.reason === 'no-turns') {
+      throw new Error('OpenAI diarization response contained no non-empty speaker segments.');
+    }
+    throw new Error(`OpenAI diarization response was invalid: ${parsed.error}`);
   }
-  if (segments.length === 0) {
-    throw new Error('OpenAI diarization response contained no non-empty speaker segments.');
-  }
-  return segments;
+  return parsed.segments;
 }
 
 /**
@@ -1181,84 +1042,59 @@ export function buildDiarizedOutput({ sourceLabel, segments }) {
   };
 }
 
+function uniqueSpeakersFromSegments(segments) {
+  const speakers = [];
+  const seen = new Set();
+  for (const segment of segments) {
+    if (!seen.has(segment.speaker)) {
+      seen.add(segment.speaker);
+      speakers.push(segment.speaker);
+    }
+  }
+  return speakers;
+}
+
+/**
+ * Resolves speaker roles via `resolveSpeakerRoles` (auto-recognizing unambiguous
+ * multilingual role labels, failing closed on opaque speakers unless mapped or
+ * `options.autoMap === true`) and merges adjacent same-speaker turns via
+ * `mergeImportedSegments`.
+ *
+ * @param {Array<{ speaker: string; text: string; timestamp?: string | null; offsetMs?: number | null }>} segments
+ * @param {Record<string, 'interviewer' | 'participant' | 'omit'> | null | undefined} mapping
+ * @param {{ format?: 'vtt' | 'srt' | 'markdown' | 'json' | 'jsonl'; autoMap?: boolean }} [options]
+ */
 export function mapAndMergeSegments(segments, mapping, options = {}) {
   const format = options.format ?? 'json';
-  const separator = format === 'vtt' || format === 'srt' ? ' ' : '\n\n';
-  const unmapped = [];
-  const unmappedSeen = new Set();
+  const speakers = uniqueSpeakersFromSegments(segments);
+  const resolved = resolveSpeakerRoles(speakers, mapping ?? null, {
+    fallbackPositional: Boolean(options.autoMap),
+  });
 
-  for (const segment of segments) {
-    const role = Object.hasOwn(mapping, segment.speaker) ? mapping[segment.speaker] : undefined;
-    if (!SPEAKER_ROLES.includes(role)) {
-      if (!unmappedSeen.has(segment.speaker)) {
-        unmappedSeen.add(segment.speaker);
-        unmapped.push(segment.speaker);
-      }
-    }
-  }
-  if (unmapped.length > 0) {
+  if (!resolved.ok) {
     throw new Error(
-      `Unmapped speaker(s): ${unmapped.map((s) => `"${s}"`).join(', ')}. Map every detected speaker to interviewer, participant, or omit via --map.`,
+      `Unmapped speaker(s): ${resolved.unmappedSpeakers.map((s) => `"${s}"`).join(', ')}. ` +
+        `Map every detected speaker to interviewer, participant, or omit via --map (or pass --auto-map).`,
     );
   }
 
-  const turns = [];
-  let totalChars = 0;
-  let participantTurns = 0;
-
-  for (const segment of segments) {
-    const role = mapping[segment.speaker];
-    if (role === 'omit') continue;
-    const text = segment.text.trim();
-    if (!text) continue;
-    if (text.length > MAX_ANSWER_CHARS) {
-      throw new Error(
-        `A turn from "${segment.speaker}" exceeds the ${MAX_ANSWER_CHARS}-character limit (${text.length} characters).`,
-      );
-    }
-
-    const cleanedSpeaker = cleanSingleLine(segment.speaker, MAX_SPEAKER_LABEL_CHARS);
-    const speaker = cleanedSpeaker.length > 0 ? cleanedSpeaker : null;
-    const offsetMs =
-      segment.offsetMs === null
-        ? null
-        : typeof segment.offsetMs === 'number'
-          ? millisToRecordingOffsetMs(segment.offsetMs)
-          : parseRecordingTimestampMs(segment.timestamp);
-
-    const previous = turns[turns.length - 1];
-    if (
-      previous &&
-      previous.role === role &&
-      previous.speaker === speaker &&
-      previous.text.length + separator.length + text.length <= MAX_ANSWER_CHARS
-    ) {
-      turns[turns.length - 1] = {
-        role,
-        speaker,
-        text: `${previous.text}${separator}${text}`,
-        offsetMs: previous.offsetMs ?? null,
-      };
-    } else {
-      turns.push({ role, speaker, text, offsetMs });
-    }
+  const merged = mergeImportedSegments(segments, resolved.mapping, { format });
+  if (!merged.ok) {
+    throw new Error(merged.error);
   }
 
-  for (const turn of turns) {
-    totalChars += turn.text.length;
-    if (turn.role === 'participant') participantTurns += 1;
-  }
-
-  if (participantTurns === 0) {
-    throw new Error('Imported transcript must include at least one participant turn.');
-  }
-  if (totalChars > MAX_IMPORTED_TRANSCRIPT_CHARS) {
+  if (merged.totalChars > MAX_IMPORTED_TRANSCRIPT_CHARS) {
     throw new Error(
-      `Mapped transcript has ${totalChars.toLocaleString()} characters, exceeding the ${MAX_IMPORTED_TRANSCRIPT_CHARS.toLocaleString()}-character limit.`,
+      `Mapped transcript has ${merged.totalChars.toLocaleString()} characters, exceeding the ${MAX_IMPORTED_TRANSCRIPT_CHARS.toLocaleString()}-character limit.`,
     );
   }
 
-  return { turns, participantTurns, totalChars };
+  return {
+    turns: merged.turns,
+    participantTurns: merged.participantTurns,
+    totalChars: merged.totalChars,
+    resolvedMapping: resolved.mapping,
+  };
 }
 
 export function computeImportIdempotencyKey({ audioSha256, speakerMapping, language }) {
@@ -1280,15 +1116,20 @@ export function computeImportIdempotencyKey({ audioSha256, speakerMapping, langu
     .digest('hex');
 }
 
+export function computeReadingIdempotencyKey(studyId, interviewId) {
+  return createHash('sha256').update(`initial-reading:${studyId}:${interviewId}`, 'utf8').digest('hex');
+}
+
 /**
  * @param {{
  *   sourceLabel?: string | null;
  *   segments: Array<{ speaker: string; text: string; timestamp?: string | null; offsetMs?: number | null }>;
  *   mapping?: Record<string, string> | null;
+ *   autoMap?: boolean;
  *   transcription?: { provider: string; requestedModel?: string | null; servedModel?: string | null } | null;
  * }} options
  */
-export function formatDryRunSummary({ sourceLabel, segments, mapping, transcription }) {
+export function formatDryRunSummary({ sourceLabel, segments, mapping, autoMap = false, transcription }) {
   const lines = [];
   lines.push('Dry-run transcript summary');
   if (sourceLabel) lines.push(`  Source: ${sourceLabel}`);
@@ -1316,10 +1157,24 @@ export function formatDryRunSummary({ sourceLabel, segments, mapping, transcript
     else bySpeaker.set(seg.speaker, { count: 1, sample: seg.text.replace(/\s+/g, ' ').trim() });
   }
 
+  const speakers = [...bySpeaker.keys()];
+  const strictResolved = resolveSpeakerRoles(speakers, mapping ?? null, { fallbackPositional: false });
+  const positionalResolved = resolveSpeakerRoles(speakers, mapping ?? null, { fallbackPositional: true });
+
   lines.push('');
   lines.push('Detected speakers:');
   for (const [speaker, info] of bySpeaker) {
-    const roleTag = mapping && Object.hasOwn(mapping, speaker) ? ` -> ${mapping[speaker]}` : '';
+    let roleTag = '';
+    if (mapping && Object.hasOwn(mapping, speaker)) {
+      roleTag = ` -> ${mapping[speaker]}`;
+    } else {
+      const recognized = recognizedSpeakerRole(speaker);
+      if (recognized !== null) {
+        roleTag = ` -> ${recognized} (auto)`;
+      } else if (autoMap && positionalResolved.ok && Object.hasOwn(positionalResolved.mapping, speaker)) {
+        roleTag = ` -> ${positionalResolved.mapping[speaker]} (auto-map)`;
+      }
+    }
     const preview = info.sample.length > 72 ? `${info.sample.slice(0, 72).trimEnd()}…` : info.sample;
     lines.push(`  - ${speaker} (${info.count} ${info.count === 1 ? 'turn' : 'turns'}${roleTag}): ${preview}`);
   }
@@ -1334,15 +1189,103 @@ export function formatDryRunSummary({ sourceLabel, segments, mapping, transcript
     lines.push(`  ${offsetPrefix}${seg.speaker}: ${snippet}`);
   }
 
-  if (!mapping) {
-    const suggested = [...bySpeaker.keys()]
-      .map((name, idx) => `${name}=${idx === 0 ? 'interviewer' : 'participant'}`)
+  if (!strictResolved.ok && !autoMap && positionalResolved.ok) {
+    const suggested = strictResolved.unmappedSpeakers
+      .map((name) => `${name}=${positionalResolved.mapping[name]}`)
       .join(',');
     lines.push('');
     lines.push(`Example mapping flag: --map "${suggested}"`);
   }
 
   return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Formats per-file summaries plus an aggregate batch speaker table and suggested
+ * `--map` flag across all files in a multi-file `--dry-run`.
+ *
+ * @param {Array<{
+ *   inputPath: string;
+ *   sourceLabel?: string | null;
+ *   segments: Array<{ speaker: string; text: string; timestamp?: string | null; offsetMs?: number | null }>;
+ *   transcription?: { provider: string; requestedModel?: string | null; servedModel?: string | null } | null;
+ * }>} entries
+ * @param {{ mapping?: Record<string, string> | null; autoMap?: boolean }} [options]
+ */
+export function formatBatchDryRunSummary(entries, { mapping = null, autoMap = false } = {}) {
+  const sections = [];
+  sections.push(`Dry-run batch summary (${entries.length} files)`);
+
+  const aggregateSpeakers = new Map();
+
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    const header = `\n[${i + 1}/${entries.length}] ${entry.inputPath}`;
+    const body = formatDryRunSummary({
+      sourceLabel: entry.sourceLabel,
+      segments: entry.segments,
+      mapping,
+      autoMap,
+      transcription: entry.transcription,
+    }).trimEnd();
+    sections.push(`${header}\n${body}`);
+
+    const seenInFile = new Set();
+    for (const seg of entry.segments) {
+      const existing = aggregateSpeakers.get(seg.speaker);
+      if (existing) {
+        existing.count += 1;
+        if (!seenInFile.has(seg.speaker)) {
+          existing.files += 1;
+          seenInFile.add(seg.speaker);
+        }
+      } else {
+        seenInFile.add(seg.speaker);
+        aggregateSpeakers.set(seg.speaker, {
+          count: 1,
+          files: 1,
+          sample: seg.text.replace(/\s+/g, ' ').trim(),
+        });
+      }
+    }
+  }
+
+  const allSpeakers = [...aggregateSpeakers.keys()];
+  const strictResolved = resolveSpeakerRoles(allSpeakers, mapping ?? null, { fallbackPositional: false });
+  const positionalResolved = resolveSpeakerRoles(allSpeakers, mapping ?? null, { fallbackPositional: true });
+
+  const footer = ['', `Batch speaker summary (${allSpeakers.length} distinct speakers across ${entries.length} files):`];
+  for (const [speaker, info] of aggregateSpeakers) {
+    let roleTag = 'unmapped';
+    if (mapping && Object.hasOwn(mapping, speaker)) {
+      roleTag = mapping[speaker];
+    } else {
+      const recognized = recognizedSpeakerRole(speaker);
+      if (recognized !== null) {
+        roleTag = `${recognized} (auto)`;
+      } else if (autoMap && positionalResolved.ok && Object.hasOwn(positionalResolved.mapping, speaker)) {
+        roleTag = `${positionalResolved.mapping[speaker]} (auto-map)`;
+      }
+    }
+    const preview = info.sample.length > 64 ? `${info.sample.slice(0, 64).trimEnd()}…` : info.sample;
+    footer.push(
+      `  - ${speaker} (${info.count} ${info.count === 1 ? 'turn' : 'turns'}, ${info.files} ${info.files === 1 ? 'file' : 'files'} -> ${roleTag}): ${preview}`,
+    );
+  }
+
+  if (!strictResolved.ok && !autoMap && positionalResolved.ok) {
+    const suggested = strictResolved.unmappedSpeakers
+      .map((name) => `${name}=${positionalResolved.mapping[name]}`)
+      .join(',');
+    footer.push('');
+    footer.push(`Suggested batch mapping flag: --map "${suggested}"`);
+  } else {
+    footer.push('');
+    footer.push('All batch speakers resolved.');
+  }
+
+  sections.push(footer.join('\n'));
+  return `${sections.join('\n')}\n`;
 }
 
 // ---------- Cloudflare Access Personal JWT Auth & /mcp Client ----------
@@ -1474,6 +1417,94 @@ export async function resolveAccessToken({
   return validatePersonalAccessToken(raw);
 }
 
+function buildMcpPostInit(accessToken, body) {
+  const token = validatePersonalAccessToken(accessToken);
+  return {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'cf-access-token': token,
+      Authorization: `Bearer ${token}`,
+    },
+    body,
+  };
+}
+
+async function sendMcpHttpRequest({ url, init, installationUrl, fetchImpl = globalThis.fetch }) {
+  const response = await fetchImpl(url, init);
+
+  if (response.status === 302 || response.status === 303 || (response.status >= 300 && response.status < 400)) {
+    const location = response.headers?.get?.('location') ?? '';
+    const locationHint = location ? ` (redirected to ${location})` : '';
+    throw new Error(
+      `Cloudflare Access redirected the /mcp request with HTTP ${response.status}${locationHint}. ` +
+        `Your personal Access JWT may be missing, expired, or issued for another application; refresh it via \`cloudflared access login ${normalizeInstallationUrl(installationUrl)}\`.`,
+    );
+  }
+
+  if (response.status === 401) {
+    throw new Error(
+      'OpenInterviewer /mcp returned HTTP 401 (unauthenticated). Your personal Cloudflare Access JWT is invalid or expired.',
+    );
+  }
+  if (response.status === 403) {
+    throw new Error(
+      'OpenInterviewer /mcp returned HTTP 403 (forbidden). Confirm you are using a personal researcher Access JWT (not a service token) and have write access to the study.',
+    );
+  }
+  if (response.status === 413) {
+    throw new Error(
+      'OpenInterviewer /mcp returned HTTP 413 (request body too large). Save with --out <file.json> or --out-dir <dir> and upload in the browser "Import transcript" form.',
+    );
+  }
+  if (!response.ok) {
+    throw new Error(`OpenInterviewer /mcp returned unexpected HTTP ${response.status}.`);
+  }
+
+  try {
+    return await response.json();
+  } catch {
+    throw new Error('OpenInterviewer /mcp returned non-JSON response.');
+  }
+}
+
+function extractMcpToolReply(envelope) {
+  if (envelope?.error) {
+    throw new Error(
+      `MCP JSON-RPC error (${envelope.error.code ?? 'unknown'}): ${envelope.error.message ?? 'request failed'}`,
+    );
+  }
+
+  const toolResult = envelope?.result;
+  const contentText = Array.isArray(toolResult?.content)
+    ? toolResult.content.find((entry) => entry?.type === 'text' && typeof entry?.text === 'string')?.text
+    : null;
+
+  if (toolResult?.isError) {
+    throw new Error(`MCP call_operation failed: ${contentText || 'unknown error'}`);
+  }
+  if (!contentText) {
+    throw new Error('OpenInterviewer /mcp response did not include tool output text.');
+  }
+
+  try {
+    return JSON.parse(contentText);
+  } catch {
+    throw new Error(`OpenInterviewer /mcp returned non-JSON operation output: ${contentText.slice(0, 200)}`);
+  }
+}
+
+function formatTurnsForMcp(turns) {
+  return turns.map((turn) => ({
+    role: turn.role,
+    text: turn.text,
+    ...(turn.speaker !== undefined ? { speaker: turn.speaker } : {}),
+    ...(turn.offsetMs !== undefined ? { offsetMs: turn.offsetMs } : {}),
+  }));
+}
+
 /**
  * @param {{
  *   installationUrl: string;
@@ -1497,18 +1528,12 @@ export function buildMcpImportRequest({
   sourceLabel = null,
 }) {
   const origin = normalizeInstallationUrl(installationUrl);
-  const token = validatePersonalAccessToken(accessToken);
 
   const input = {
     studyId,
     idempotencyKey,
     language,
-    turns: turns.map((turn) => ({
-      role: turn.role,
-      text: turn.text,
-      ...(turn.speaker !== undefined ? { speaker: turn.speaker } : {}),
-      ...(turn.offsetMs !== undefined ? { offsetMs: turn.offsetMs } : {}),
-    })),
+    turns: formatTurnsForMcp(turns),
     ...(conductedAt !== null && conductedAt !== undefined ? { conductedAt } : {}),
     ...(sourceLabel !== null && sourceLabel !== undefined ? { sourceLabel } : {}),
   };
@@ -1537,17 +1562,7 @@ export function buildMcpImportRequest({
 
   return {
     url: `${origin}/mcp`,
-    init: {
-      method: 'POST',
-      redirect: 'manual',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'cf-access-token': token,
-        Authorization: `Bearer ${token}`,
-      },
-      body,
-    },
+    init: buildMcpPostInit(accessToken, body),
     payload,
   };
 }
@@ -1592,67 +1607,8 @@ export async function pushImportViaMcp({
     sourceLabel,
   });
 
-  const response = await fetchImpl(url, init);
-
-  if (response.status === 302 || response.status === 303 || (response.status >= 300 && response.status < 400)) {
-    const location = response.headers?.get?.('location') ?? '';
-    const locationHint = location ? ` (redirected to ${location})` : '';
-    throw new Error(
-      `Cloudflare Access redirected the /mcp request with HTTP ${response.status}${locationHint}. ` +
-        `Your personal Access JWT may be missing, expired, or issued for another application; refresh it via \`cloudflared access login ${normalizeInstallationUrl(installationUrl)}\`.`,
-    );
-  }
-
-  if (response.status === 401) {
-    throw new Error(
-      'OpenInterviewer /mcp returned HTTP 401 (unauthenticated). Your personal Cloudflare Access JWT is invalid or expired.',
-    );
-  }
-  if (response.status === 403) {
-    throw new Error(
-      'OpenInterviewer /mcp returned HTTP 403 (forbidden). Confirm you are using a personal researcher Access JWT (not a service token) and have write access to the study.',
-    );
-  }
-  if (response.status === 413) {
-    throw new Error(
-      'OpenInterviewer /mcp returned HTTP 413 (request body too large). Save with --out <file.json> and upload in the browser "Import transcript" form.',
-    );
-  }
-  if (!response.ok) {
-    throw new Error(`OpenInterviewer /mcp returned unexpected HTTP ${response.status}.`);
-  }
-
-  let envelope;
-  try {
-    envelope = await response.json();
-  } catch {
-    throw new Error('OpenInterviewer /mcp returned non-JSON response.');
-  }
-
-  if (envelope?.error) {
-    throw new Error(
-      `MCP JSON-RPC error (${envelope.error.code ?? 'unknown'}): ${envelope.error.message ?? 'request failed'}`,
-    );
-  }
-
-  const toolResult = envelope?.result;
-  const contentText = Array.isArray(toolResult?.content)
-    ? toolResult.content.find((entry) => entry?.type === 'text' && typeof entry?.text === 'string')?.text
-    : null;
-
-  if (toolResult?.isError) {
-    throw new Error(`MCP call_operation failed: ${contentText || 'unknown error'}`);
-  }
-  if (!contentText) {
-    throw new Error('OpenInterviewer /mcp response did not include tool output text.');
-  }
-
-  let reply;
-  try {
-    reply = JSON.parse(contentText);
-  } catch {
-    throw new Error(`OpenInterviewer /mcp returned non-JSON operation output: ${contentText.slice(0, 200)}`);
-  }
+  const envelope = await sendMcpHttpRequest({ url, init, installationUrl, fetchImpl });
+  const reply = extractMcpToolReply(envelope);
 
   if (reply?.status === 'imported') {
     return reply;
@@ -1663,6 +1619,483 @@ export async function pushImportViaMcp({
     );
   }
   throw new Error(`importInterview returned status "${reply?.status ?? 'unknown'}".`);
+}
+
+function formatBatchItemForMcp(item, defaultLanguage) {
+  return {
+    idempotencyKey: item.idempotencyKey,
+    language: item.language ?? defaultLanguage,
+    turns: formatTurnsForMcp(item.turns),
+    ...(item.conductedAt !== null && item.conductedAt !== undefined ? { conductedAt: item.conductedAt } : {}),
+    ...(item.sourceLabel !== null && item.sourceLabel !== undefined ? { sourceLabel: item.sourceLabel } : {}),
+  };
+}
+
+function makeBatchImportPayload(studyId, language, wireItems) {
+  return {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: {
+      name: 'call_operation',
+      arguments: {
+        operation: 'importInterviews',
+        input: {
+          studyId,
+          language,
+          items: wireItems,
+        },
+      },
+    },
+  };
+}
+
+/**
+ * Splits batch import items into chunks that stay within `maxItems` (50) and
+ * `targetBodyBytes` (~1.6 MiB, always <= `maxBodyBytes` = 2 MiB). Throws with
+ * a clear browser fallback message if any single transcript alone exceeds 2 MiB.
+ *
+ * @param {{
+ *   studyId: string;
+ *   language: string;
+ *   items: Array<{
+ *     idempotencyKey: string;
+ *     language?: string;
+ *     turns: Array<{ role: 'interviewer' | 'participant'; text: string; speaker?: string | null; offsetMs?: number | null }>;
+ *     conductedAt?: number | null;
+ *     sourceLabel?: string | null;
+ *   }>;
+ *   maxItems?: number;
+ *   targetBodyBytes?: number;
+ *   maxBodyBytes?: number;
+ * }} options
+ */
+export function chunkBatchImportItems({
+  studyId,
+  language,
+  items,
+  maxItems = MAX_BATCH_IMPORT_ITEMS,
+  targetBodyBytes = MCP_BATCH_TARGET_BODY_BYTES,
+  maxBodyBytes = MCP_MAX_BODY_BYTES,
+}) {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error('Batch import requires at least one interview item.');
+  }
+
+  const effectiveTarget = Math.min(targetBodyBytes, maxBodyBytes);
+  const baseBytes = Buffer.byteLength(JSON.stringify(makeBatchImportPayload(studyId, language, [])), 'utf8');
+  const chunks = [];
+  let current = [];
+  let currentBytes = baseBytes;
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const wireItem = formatBatchItemForMcp(item, language);
+    const itemBytes = Buffer.byteLength(JSON.stringify(wireItem), 'utf8');
+
+    if (baseBytes + itemBytes > maxBodyBytes) {
+      const label = item.sourceLabel || `item #${i + 1}`;
+      throw new Error(
+        `Transcript "${label}" alone is ${(baseBytes + itemBytes).toLocaleString()} bytes, exceeding /mcp's ${maxBodyBytes.toLocaleString()}-byte (2 MiB) limit. ` +
+          `Save with --out <file.json> or --out-dir <dir> and upload it in the workspace "Import transcript" form instead.`,
+      );
+    }
+
+    const addedBytes = (current.length > 0 ? 1 : 0) + itemBytes;
+    if (current.length > 0 && (current.length >= maxItems || currentBytes + addedBytes > effectiveTarget)) {
+      chunks.push(current);
+      current = [item];
+      currentBytes = baseBytes + itemBytes;
+    } else {
+      current.push(item);
+      currentBytes += addedBytes;
+    }
+  }
+
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+
+  return chunks;
+}
+
+/**
+ * @param {{
+ *   installationUrl: string;
+ *   accessToken: string;
+ *   studyId: string;
+ *   language: string;
+ *   items: Array<{
+ *     idempotencyKey: string;
+ *     language?: string;
+ *     turns: Array<{ role: 'interviewer' | 'participant'; text: string; speaker?: string | null; offsetMs?: number | null }>;
+ *     conductedAt?: number | null;
+ *     sourceLabel?: string | null;
+ *   }>;
+ * }} options
+ */
+export function buildMcpBatchImportRequest({
+  installationUrl,
+  accessToken,
+  studyId,
+  language,
+  items,
+}) {
+  const origin = normalizeInstallationUrl(installationUrl);
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error('Batch import requires at least one interview item.');
+  }
+  if (items.length > MAX_BATCH_IMPORT_ITEMS) {
+    throw new Error(
+      `Batch import request has ${items.length} items, exceeding importInterviews's ${MAX_BATCH_IMPORT_ITEMS}-item limit.`,
+    );
+  }
+
+  const wireItems = items.map((item) => formatBatchItemForMcp(item, language));
+  const payload = makeBatchImportPayload(studyId, language, wireItems);
+  const body = JSON.stringify(payload);
+  const byteLength = Buffer.byteLength(body, 'utf8');
+  if (byteLength > MCP_MAX_BODY_BYTES) {
+    throw new Error(
+      `Batch import request is ${byteLength.toLocaleString()} bytes, exceeding /mcp's ${MCP_MAX_BODY_BYTES.toLocaleString()}-byte (2 MiB) limit. ` +
+        `Save with --out-dir <dir> and upload in the workspace "Import transcript" form instead.`,
+    );
+  }
+
+  return {
+    url: `${origin}/mcp`,
+    init: buildMcpPostInit(accessToken, body),
+    payload,
+  };
+}
+
+/**
+ * @param {{
+ *   installationUrl: string;
+ *   accessToken: string;
+ *   studyId: string;
+ *   language: string;
+ *   items: Array<{
+ *     idempotencyKey: string;
+ *     language?: string;
+ *     turns: Array<{ role: 'interviewer' | 'participant'; text: string; speaker?: string | null; offsetMs?: number | null }>;
+ *     conductedAt?: number | null;
+ *     sourceLabel?: string | null;
+ *   }>;
+ *   fetchImpl?: (url: string, init?: RequestInit) => Promise<{
+ *     status: number;
+ *     ok: boolean;
+ *     headers?: { get?: (name: string) => string | null };
+ *     json?: () => Promise<any>;
+ *   }>;
+ *   maxItems?: number;
+ *   targetBodyBytes?: number;
+ * }} options
+ */
+export async function pushBatchImportViaMcp({
+  installationUrl,
+  accessToken,
+  studyId,
+  language,
+  items,
+  fetchImpl = globalThis.fetch,
+  maxItems = MAX_BATCH_IMPORT_ITEMS,
+  targetBodyBytes = MCP_BATCH_TARGET_BODY_BYTES,
+}) {
+  const chunks = chunkBatchImportItems({ studyId, language, items, maxItems, targetBodyBytes });
+
+  let importedCount = 0;
+  let replayedCount = 0;
+  let failedCount = 0;
+  const results = [];
+  let globalOffset = 0;
+
+  for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx += 1) {
+    const chunk = chunks[chunkIdx];
+    const { url, init } = buildMcpBatchImportRequest({
+      installationUrl,
+      accessToken,
+      studyId,
+      language,
+      items: chunk,
+    });
+
+    let reply;
+    try {
+      const envelope = await sendMcpHttpRequest({ url, init, installationUrl, fetchImpl });
+      reply = extractMcpToolReply(envelope);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      if (importedCount > 0) {
+        throw new Error(
+          `${detail} (${importedCount} interview(s) already imported in earlier chunk(s); re-run the same command to replay safely.)`,
+        );
+      }
+      throw error;
+    }
+
+    if (reply?.status === 'invalid-items') {
+      const detail = Array.isArray(reply.errors)
+        ? reply.errors
+            .map((entry) => {
+              const globalIdx = globalOffset + (typeof entry.index === 'number' ? entry.index : 0) + 1;
+              const label = entry.sourceLabel ? ` (${entry.sourceLabel})` : '';
+              const unmapped =
+                Array.isArray(entry.unmappedSpeakers) && entry.unmappedSpeakers.length > 0
+                  ? ` [unmapped: ${entry.unmappedSpeakers.join(', ')}]`
+                  : '';
+              return `#${globalIdx}${label}: ${entry.reason ?? 'invalid'} - ${entry.error ?? 'validation failed'}${unmapped}`;
+            })
+            .join('; ')
+        : 'one or more items failed validation';
+      const priorNote =
+        importedCount > 0
+          ? ` (${importedCount} interview(s) already imported in earlier chunk(s); re-run to replay safely.)`
+          : '';
+      throw new Error(`importInterviews rejected batch items: ${detail}${priorNote}`);
+    }
+
+    if (reply?.status !== 'completed' || !Array.isArray(reply.results)) {
+      const priorNote =
+        importedCount > 0
+          ? ` (${importedCount} interview(s) already imported in earlier chunk(s); re-run the same command to replay safely.)`
+          : '';
+      throw new Error(`importInterviews returned status "${reply?.status ?? 'unknown'}".${priorNote}`);
+    }
+
+    importedCount += typeof reply.importedCount === 'number' ? reply.importedCount : 0;
+    replayedCount += typeof reply.replayedCount === 'number' ? reply.replayedCount : 0;
+    failedCount += typeof reply.failedCount === 'number' ? reply.failedCount : 0;
+
+    for (let j = 0; j < reply.results.length; j += 1) {
+      const itemResult = reply.results[j];
+      const localIndex = typeof itemResult.index === 'number' ? itemResult.index : j;
+      results.push({
+        ...itemResult,
+        index: globalOffset + localIndex,
+      });
+    }
+
+    globalOffset += chunk.length;
+  }
+
+  return {
+    status: 'completed',
+    chunks: chunks.length,
+    importedCount,
+    replayedCount,
+    failedCount,
+    results,
+  };
+}
+
+/**
+ * Builds one `/mcp` JSON-RPC batch POST containing up to `MCP_MAX_JSONRPC_BATCH` (16)
+ * `call_operation("requestReading", ...)` messages.
+ *
+ * @param {{
+ *   installationUrl: string;
+ *   accessToken: string;
+ *   studyId: string;
+ *   interviewIds: string[];
+ *   idOffset?: number;
+ * }} options
+ */
+export function buildMcpReadingBatchRequest({
+  installationUrl,
+  accessToken,
+  studyId,
+  interviewIds,
+  idOffset = 0,
+}) {
+  const origin = normalizeInstallationUrl(installationUrl);
+  if (!Array.isArray(interviewIds) || interviewIds.length === 0) {
+    throw new Error('At least one interviewId is required to request readings.');
+  }
+  if (interviewIds.length > MCP_MAX_JSONRPC_BATCH) {
+    throw new Error(
+      `JSON-RPC reading batch has ${interviewIds.length} messages, exceeding /mcp's ${MCP_MAX_JSONRPC_BATCH}-message limit.`,
+    );
+  }
+
+  const payload = interviewIds.map((interviewId, idx) => ({
+    jsonrpc: '2.0',
+    id: idOffset + idx + 1,
+    method: 'tools/call',
+    params: {
+      name: 'call_operation',
+      arguments: {
+        operation: 'requestReading',
+        input: {
+          interviewId,
+          expectedGeneration: 0,
+          idempotencyKey: computeReadingIdempotencyKey(studyId, interviewId),
+        },
+      },
+    },
+  }));
+
+  const body = JSON.stringify(payload);
+  return {
+    url: `${origin}/mcp`,
+    init: buildMcpPostInit(accessToken, body),
+    payload,
+  };
+}
+
+/**
+ * Queues initial readings via `/mcp` JSON-RPC batches (up to 16 per POST).
+ * Never throws away completed imports on `state-changed` or `limited` responses:
+ * reports queued, already-queued, already-had-reading, rate-limited (with
+ * `retryAfterSeconds`), and any failed items cleanly.
+ *
+ * @param {{
+ *   installationUrl: string;
+ *   accessToken: string;
+ *   studyId: string;
+ *   interviewIds: string[];
+ *   fetchImpl?: (url: string, init?: RequestInit) => Promise<{
+ *     status: number;
+ *     ok: boolean;
+ *     headers?: { get?: (name: string) => string | null };
+ *     json?: () => Promise<any>;
+ *   }>;
+ *   maxBatchSize?: number;
+ * }} options
+ */
+export async function requestReadingsViaMcp({
+  installationUrl,
+  accessToken,
+  studyId,
+  interviewIds,
+  fetchImpl = globalThis.fetch,
+  maxBatchSize = MCP_MAX_JSONRPC_BATCH,
+}) {
+  const summary = {
+    requestedTotal: interviewIds.length,
+    batchesSent: 0,
+    queuedCount: 0,
+    existingCount: 0,
+    alreadyHasReadingCount: 0,
+    limitedCount: 0,
+    retryAfterSeconds: null,
+    failedCount: 0,
+    results: [],
+  };
+
+  if (interviewIds.length === 0) return summary;
+
+  let hitRateLimit = false;
+  for (let offset = 0; offset < interviewIds.length; offset += maxBatchSize) {
+    const slice = interviewIds.slice(offset, offset + maxBatchSize);
+    if (hitRateLimit) {
+      for (const interviewId of slice) {
+        summary.limitedCount += 1;
+        summary.results.push({
+          interviewId,
+          status: 'limited',
+          retryAfterSeconds: summary.retryAfterSeconds,
+          skippedAfterLimit: true,
+        });
+      }
+      continue;
+    }
+
+    const { url, init } = buildMcpReadingBatchRequest({
+      installationUrl,
+      accessToken,
+      studyId,
+      interviewIds: slice,
+      idOffset: offset,
+    });
+    summary.batchesSent += 1;
+
+    let rawResponse;
+    try {
+      rawResponse = await sendMcpHttpRequest({ url, init, installationUrl, fetchImpl });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      for (const interviewId of slice) {
+        summary.failedCount += 1;
+        summary.results.push({ interviewId, status: 'error', error: detail });
+      }
+      continue;
+    }
+
+    const envelopes = Array.isArray(rawResponse) ? rawResponse : [rawResponse];
+    const byId = new Map();
+    for (const envItem of envelopes) {
+      if (isPlainRecord(envItem) && envItem.id !== undefined) {
+        byId.set(envItem.id, envItem);
+      }
+    }
+
+    for (let i = 0; i < slice.length; i += 1) {
+      const interviewId = slice[i];
+      const expectedId = offset + i + 1;
+      const envItem = byId.get(expectedId) ?? envelopes[i];
+
+      let reply;
+      try {
+        reply = extractMcpToolReply(envItem);
+      } catch (error) {
+        summary.failedCount += 1;
+        summary.results.push({
+          interviewId,
+          status: 'error',
+          error: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
+
+      if (reply?.status === 'accepted') {
+        summary.queuedCount += 1;
+        summary.results.push({ interviewId, status: 'accepted', runId: reply.runId, generation: reply.generation });
+      } else if (reply?.status === 'existing') {
+        summary.existingCount += 1;
+        summary.results.push({ interviewId, status: 'existing', runId: reply.runId, generation: reply.generation });
+      } else if (reply?.status === 'state-changed') {
+        summary.alreadyHasReadingCount += 1;
+        summary.results.push({ interviewId, status: 'state-changed' });
+      } else if (reply?.status === 'limited') {
+        hitRateLimit = true;
+        summary.limitedCount += 1;
+        const retryAfter =
+          typeof reply.retryAfterSeconds === 'number' && Number.isFinite(reply.retryAfterSeconds)
+            ? reply.retryAfterSeconds
+            : null;
+        if (retryAfter !== null) summary.retryAfterSeconds = retryAfter;
+        summary.results.push({ interviewId, status: 'limited', retryAfterSeconds: retryAfter });
+      } else {
+        summary.failedCount += 1;
+        summary.results.push({ interviewId, status: reply?.status ?? 'unknown' });
+      }
+    }
+  }
+
+  return summary;
+}
+
+function formatReadingSummaryLine(summary) {
+  const parts = [];
+  if (summary.queuedCount > 0) {
+    parts.push(`queued ${summary.queuedCount} ${summary.queuedCount === 1 ? 'reading' : 'readings'}`);
+  }
+  if (summary.existingCount > 0) {
+    parts.push(`${summary.existingCount} already queued`);
+  }
+  if (summary.alreadyHasReadingCount > 0) {
+    parts.push(`${summary.alreadyHasReadingCount} already had a reading`);
+  }
+  if (summary.limitedCount > 0) {
+    const retryHint =
+      summary.retryAfterSeconds !== null ? ` (retry after ${summary.retryAfterSeconds}s)` : '';
+    parts.push(`${summary.limitedCount} rate-limited${retryHint}`);
+  }
+  if (summary.failedCount > 0) {
+    parts.push(`${summary.failedCount} failed`);
+  }
+  return parts.length > 0 ? `Readings: ${parts.join(', ')}.\n` : 'Readings: none requested.\n';
 }
 
 // ---------- CLI Orchestration ----------
@@ -1691,6 +2124,31 @@ export async function runCli(argv, deps = {}) {
     return { exitCode: 0 };
   }
 
+  const resolvedFiles = await resolveInputFiles(opts.inputs);
+  if (opts.outPath && resolvedFiles.length > 1) {
+    throw new Error(
+      `--out writes a single diarized JSON file, but ${resolvedFiles.length} input files were resolved. Use --out-dir <dir> instead.`,
+    );
+  }
+
+  const hasAudio = resolvedFiles.some((file) => file.kind === 'audio');
+  const provider = hasAudio ? (opts.provider ?? resolveDefaultProvider(undefined, env)) : opts.provider;
+  const model = hasAudio
+    ? (opts.model ?? (provider === 'openai' ? DEFAULT_OPENAI_MODEL : DEFAULT_GEMINI_MODEL))
+    : opts.model;
+
+  // Pre-check audio files (non-empty and OpenAI 25 MB limit) before auth or paid calls.
+  for (const file of resolvedFiles) {
+    if (file.kind !== 'audio') continue;
+    const fileInfo = await stat(file.path);
+    if (fileInfo.size === 0) {
+      throw new Error(`Audio file is empty: ${file.path}.`);
+    }
+    if (provider === 'openai') {
+      assertOpenAIAudioSize(fileInfo.size, file.path);
+    }
+  }
+
   // Validate /mcp personal Access JWT before incurring any paid transcription call.
   const accessToken = opts.shouldPush
     ? await resolveAccessToken({
@@ -1703,121 +2161,273 @@ export async function runCli(argv, deps = {}) {
       })
     : null;
 
-  let segments;
-  let format = 'json';
-  let fileSourceLabel = null;
-  let transcription = null;
-  let sourceSha256;
+  const isBatch = resolvedFiles.length > 1;
+  const processed = [];
 
-  if (opts.audioPath) {
-    const fileInfo = await stat(opts.audioPath);
-    if (fileInfo.size === 0) {
-      throw new Error(`Audio file is empty: ${opts.audioPath}.`);
-    }
-    if (opts.provider === 'openai') {
-      assertOpenAIAudioSize(fileInfo.size, opts.audioPath);
-    }
+  for (const file of resolvedFiles) {
+    let segments;
+    let format = 'json';
+    let fileSourceLabel = null;
+    let transcription = null;
+    let sourceSha256;
 
-    const audioBytes = await readFile(opts.audioPath);
-    sourceSha256 = createHash('sha256').update(audioBytes).digest('hex');
+    if (file.kind === 'audio') {
+      const audioBytes = await readFile(file.path);
+      sourceSha256 = createHash('sha256').update(audioBytes).digest('hex');
 
-    if (opts.provider === 'gemini') {
-      const result = await (deps.transcribeWithGemini ?? transcribeWithGemini)({
-        audioPath: opts.audioPath,
-        mimeType: opts.audioMimeType,
-        apiKey: env.GEMINI_API_KEY,
-        model: opts.model,
-        language: opts.language ?? undefined,
-        stderr,
-      });
-      transcription = {
-        provider: result.provider,
-        requestedModel: result.requestedModel,
-        servedModel: result.servedModel,
-      };
-      segments = result.segments;
+      if (provider === 'gemini') {
+        const result = await (deps.transcribeWithGemini ?? transcribeWithGemini)({
+          audioPath: file.path,
+          mimeType: file.mimeType,
+          apiKey: env.GEMINI_API_KEY,
+          model,
+          language: opts.language ?? undefined,
+          stderr,
+        });
+        transcription = {
+          provider: result.provider,
+          requestedModel: result.requestedModel,
+          servedModel: result.servedModel,
+        };
+        segments = result.segments;
+      } else {
+        const result = await (deps.transcribeWithOpenAI ?? transcribeWithOpenAI)({
+          audioPath: file.path,
+          mimeType: file.mimeType,
+          fileSizeBytes: audioBytes.byteLength,
+          audioBytes,
+          apiKey: env.OPENAI_API_KEY,
+          model,
+          language: opts.language ?? undefined,
+        });
+        transcription = {
+          provider: result.provider,
+          requestedModel: result.requestedModel,
+          servedModel: result.servedModel,
+        };
+        segments = result.segments;
+      }
     } else {
-      const result = await (deps.transcribeWithOpenAI ?? transcribeWithOpenAI)({
-        audioPath: opts.audioPath,
-        mimeType: opts.audioMimeType,
-        fileSizeBytes: audioBytes.byteLength,
-        audioBytes,
-        apiKey: env.OPENAI_API_KEY,
-        model: opts.model,
-        language: opts.language ?? undefined,
-      });
-      transcription = {
-        provider: result.provider,
-        requestedModel: result.requestedModel,
-        servedModel: result.servedModel,
-      };
-      segments = result.segments;
+      const rawBytes = await readFile(file.path);
+      sourceSha256 = createHash('sha256').update(rawBytes).digest('hex');
+      const parsed = parsePreDiarizedTranscript(rawBytes.toString('utf8'), file.path);
+      format = parsed.format;
+      fileSourceLabel = parsed.fileSourceLabel;
+      segments = parsed.segments;
     }
-  } else {
-    const rawBytes = await readFile(opts.inputTranscriptPath);
-    sourceSha256 = createHash('sha256').update(rawBytes).digest('hex');
-    const parsed = parsePreDiarizedTranscript(rawBytes.toString('utf8'), opts.inputTranscriptPath);
-    format = parsed.format;
-    fileSourceLabel = parsed.fileSourceLabel;
-    segments = parsed.segments;
+
+    const customSourceForFile =
+      opts.customSource && isBatch
+        ? cleanSingleLine(`${opts.customSource} · ${path.basename(file.path)}`, MAX_SOURCE_LABEL_CHARS)
+        : opts.customSource;
+
+    const sourceLabel = buildSourceLabel({
+      customSource: customSourceForFile,
+      inputPath: file.path,
+      fileSourceLabel,
+      transcription,
+    });
+
+    processed.push({
+      inputPath: file.path,
+      format,
+      segments,
+      sourceLabel,
+      sourceSha256,
+      transcription,
+    });
   }
 
-  const sourceLabel = buildSourceLabel({
-    customSource: opts.customSource,
-    inputPath: opts.audioPath ?? opts.inputTranscriptPath,
-    fileSourceLabel,
-    transcription,
-  });
-
   if (opts.outPath) {
-    const outPayload = buildDiarizedOutput({ sourceLabel, segments });
-    const outDir = path.dirname(path.resolve(opts.outPath));
-    await mkdir(outDir, { recursive: true });
+    const single = processed[0];
+    const outPayload = buildDiarizedOutput({ sourceLabel: single.sourceLabel, segments: single.segments });
+    const outParent = path.dirname(path.resolve(opts.outPath));
+    await mkdir(outParent, { recursive: true });
     await writeFile(opts.outPath, `${JSON.stringify(outPayload, null, 2)}\n`, 'utf8');
     stderr.write(`Wrote diarized transcript to ${opts.outPath} (${outPayload.turns.length} turns).\n`);
+  } else if (opts.outDir) {
+    await mkdir(opts.outDir, { recursive: true });
+    const outPaths = assignOutDirPaths(
+      processed.map((entry) => entry.inputPath),
+      opts.outDir,
+    );
+    for (let i = 0; i < processed.length; i += 1) {
+      const entry = processed[i];
+      const outPayload = buildDiarizedOutput({ sourceLabel: entry.sourceLabel, segments: entry.segments });
+      await writeFile(outPaths[i], `${JSON.stringify(outPayload, null, 2)}\n`, 'utf8');
+      stderr.write(`Wrote diarized transcript to ${outPaths[i]} (${outPayload.turns.length} turns).\n`);
+    }
   }
 
   if (opts.dryRun) {
-    if (opts.importMode && opts.speakerMapping) {
-      mapAndMergeSegments(segments, opts.speakerMapping, { format });
+    if (opts.importMode) {
+      for (const entry of processed) {
+        mapAndMergeSegments(entry.segments, opts.speakerMapping, {
+          format: entry.format,
+          autoMap: opts.autoMap,
+        });
+      }
+    }
+    if (!isBatch) {
+      const single = processed[0];
+      stdout.write(
+        formatDryRunSummary({
+          sourceLabel: single.sourceLabel,
+          segments: single.segments,
+          mapping: opts.speakerMapping,
+          autoMap: opts.autoMap,
+          transcription: single.transcription,
+        }),
+      );
+      return { exitCode: 0, sourceLabel: single.sourceLabel, segments: single.segments };
     }
     stdout.write(
-      formatDryRunSummary({
-        sourceLabel,
-        segments,
+      formatBatchDryRunSummary(processed, {
         mapping: opts.speakerMapping,
-        transcription,
+        autoMap: opts.autoMap,
       }),
     );
-    return { exitCode: 0, sourceLabel, segments };
+    return { exitCode: 0, items: processed };
   }
 
   if (opts.shouldPush) {
-    const mapped = mapAndMergeSegments(segments, opts.speakerMapping, { format });
-    const idempotencyKey = computeImportIdempotencyKey({
-      audioSha256: sourceSha256,
-      speakerMapping: opts.speakerMapping,
-      language: opts.language,
-    });
-    const reply = await pushImportViaMcp({
+    // Validate & map every file upfront before writing anything to OpenInterviewer.
+    const prepared = [];
+    const validationErrors = [];
+    for (const entry of processed) {
+      try {
+        const mapped = mapAndMergeSegments(entry.segments, opts.speakerMapping, {
+          format: entry.format,
+          autoMap: opts.autoMap,
+        });
+        const idempotencyKey = computeImportIdempotencyKey({
+          audioSha256: entry.sourceSha256,
+          speakerMapping: mapped.resolvedMapping,
+          language: opts.language,
+        });
+        prepared.push({
+          inputPath: entry.inputPath,
+          idempotencyKey,
+          language: opts.language,
+          turns: mapped.turns,
+          conductedAt: opts.conductedAt,
+          sourceLabel: entry.sourceLabel,
+          resolvedMapping: mapped.resolvedMapping,
+        });
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        validationErrors.push(isBatch ? `${entry.inputPath}: ${detail}` : detail);
+      }
+    }
+
+    if (validationErrors.length > 0) {
+      throw new Error(validationErrors.join('\n'));
+    }
+
+    const seenKeys = new Map();
+    for (const item of prepared) {
+      const priorPath = seenKeys.get(item.idempotencyKey);
+      if (priorPath) {
+        throw new Error(
+          `Duplicate transcript content detected ("${priorPath}" and "${item.inputPath}" produce the same idempotencyKey); remove the duplicate file before importing.`,
+        );
+      }
+      seenKeys.set(item.idempotencyKey, item.inputPath);
+    }
+
+    if (!isBatch) {
+      const single = prepared[0];
+      const reply = await pushImportViaMcp({
+        installationUrl: opts.installationUrl,
+        accessToken,
+        studyId: opts.studyId,
+        idempotencyKey: single.idempotencyKey,
+        language: single.language,
+        turns: single.turns,
+        conductedAt: single.conductedAt,
+        sourceLabel: single.sourceLabel,
+        fetchImpl: deps.fetchImpl,
+      });
+      const replaySuffix = reply.replayed ? ' (replayed existing import)' : '';
+      stdout.write(
+        `Imported Interview ${reply.interview?.number ?? '?'} (${reply.interview?.id ?? 'unknown'})${replaySuffix}.\n`,
+      );
+
+      let readingSummary = null;
+      if (opts.requestReading && reply.interview?.id) {
+        readingSummary = await requestReadingsViaMcp({
+          installationUrl: opts.installationUrl,
+          accessToken,
+          studyId: opts.studyId,
+          interviewIds: [reply.interview.id],
+          fetchImpl: deps.fetchImpl,
+        });
+        stdout.write(formatReadingSummaryLine(readingSummary));
+      }
+
+      return {
+        exitCode: 0,
+        reply,
+        idempotencyKey: single.idempotencyKey,
+        ...(readingSummary ? { readingSummary } : {}),
+      };
+    }
+
+    const batchReply = await pushBatchImportViaMcp({
       installationUrl: opts.installationUrl,
       accessToken,
       studyId: opts.studyId,
-      idempotencyKey,
       language: opts.language,
-      turns: mapped.turns,
-      conductedAt: opts.conductedAt,
-      sourceLabel,
+      items: prepared,
       fetchImpl: deps.fetchImpl,
     });
-    const replaySuffix = reply.replayed ? ' (replayed existing import)' : '';
+
+    const replayNote = batchReply.replayedCount > 0 ? `, ${batchReply.replayedCount} replayed` : '';
+    const failNote = batchReply.failedCount > 0 ? `, ${batchReply.failedCount} failed` : '';
+    const chunkNote =
+      batchReply.chunks > 1 ? ` across ${batchReply.chunks} requests` : '';
     stdout.write(
-      `Imported Interview ${reply.interview?.number ?? '?'} (${reply.interview?.id ?? 'unknown'})${replaySuffix}.\n`,
+      `Imported ${batchReply.importedCount}/${prepared.length} interviews${replayNote}${failNote}${chunkNote}.\n`,
     );
-    return { exitCode: 0, reply, idempotencyKey };
+    for (const itemResult of batchReply.results) {
+      const source = prepared[itemResult.index]?.sourceLabel ?? prepared[itemResult.index]?.inputPath ?? `#${itemResult.index + 1}`;
+      if (itemResult.status === 'imported') {
+        const suffix = itemResult.replayed ? ' (replayed)' : '';
+        stdout.write(
+          `  - Interview ${itemResult.interview?.number ?? '?'} (${itemResult.interview?.id ?? 'unknown'}): ${source}${suffix}\n`,
+        );
+      } else {
+        stdout.write(`  - Failed (${itemResult.status}): ${source}\n`);
+      }
+    }
+
+    let readingSummary = null;
+    if (opts.requestReading) {
+      const importedIds = batchReply.results
+        .filter((r) => r.status === 'imported' && typeof r.interview?.id === 'string' && r.interview.id.length > 0)
+        .map((r) => r.interview.id);
+      readingSummary = await requestReadingsViaMcp({
+        installationUrl: opts.installationUrl,
+        accessToken,
+        studyId: opts.studyId,
+        interviewIds: importedIds,
+        fetchImpl: deps.fetchImpl,
+      });
+      stdout.write(formatReadingSummaryLine(readingSummary));
+    }
+
+    return {
+      exitCode: 0,
+      batchReply,
+      items: prepared,
+      ...(readingSummary ? { readingSummary } : {}),
+    };
   }
 
-  return { exitCode: 0, sourceLabel, segments };
+  if (!isBatch) {
+    return { exitCode: 0, sourceLabel: processed[0].sourceLabel, segments: processed[0].segments };
+  }
+  return { exitCode: 0, items: processed };
 }
 
 function isMain(meta) {

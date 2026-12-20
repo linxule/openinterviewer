@@ -1,28 +1,39 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { parseTranscriptSource } from '@/lib/import/parseTranscript';
 import {
   assertOpenAIAudioSize,
+  assignOutDirPaths,
   buildDiarizedOutput,
   buildGeminiDiarizationRequest,
+  buildMcpBatchImportRequest,
   buildMcpImportRequest,
+  buildMcpReadingBatchRequest,
   buildOpenAIDiarizationRequest,
   buildSourceLabel,
+  chunkBatchImportItems,
   computeImportIdempotencyKey,
+  computeReadingIdempotencyKey,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_OPENAI_MODEL,
+  formatBatchDryRunSummary,
   formatDryRunSummary,
   mapAndMergeSegments,
+  MAX_BATCH_IMPORT_ITEMS,
   MCP_MAX_BODY_BYTES,
+  MCP_MAX_JSONRPC_BATCH,
   OPENAI_MAX_AUDIO_BYTES,
   parseCliArgs,
   parseConductedAt,
   parsePreDiarizedTranscript,
   parseSpeakerMapSpec,
+  pushBatchImportViaMcp,
   pushImportViaMcp,
+  requestReadingsViaMcp,
   resolveAccessToken,
+  resolveInputFiles,
   runCli,
   transcribeWithGemini,
   transcribeWithOpenAI,
@@ -77,22 +88,31 @@ describe('scripts/transcribe-import.mjs CLI argument validation and help', () =>
     ).toThrow(/Never pass credentials via CLI flag/i);
   });
 
-  it('validates mutually exclusive inputs, audio extensions, --conducted-at, and --import prerequisites', () => {
-    expect(() => parseCliArgs([], {})).toThrow(/Provide an audio file path or --input-transcript/);
-    expect(() => parseCliArgs(['a.m4a', '--input-transcript', 'b.json'], {})).toThrow(/not both/);
-    expect(() => parseCliArgs(['notes.txt'], {})).toThrow(/Unsupported audio extension/);
+  it('validates inputs, output flags, --conducted-at, --request-reading, and --import prerequisites', () => {
+    expect(() => parseCliArgs([], {})).toThrow(/Provide at least one audio file, transcript file, directory, or --input-transcript/);
+
+    // Positional transcript files, multiple inputs, and mixing audio + repeated --input-transcript are allowed.
+    const mixed = parseCliArgs(
+      ['a.m4a', 'notes.txt', '--input-transcript', 'b.json', '--input-transcript', 'c.md', '--dry-run'],
+      { GEMINI_API_KEY: 'g-key' },
+    );
+    expect(mixed.inputs).toEqual([
+      { path: 'a.m4a', explicitTranscript: false },
+      { path: 'notes.txt', explicitTranscript: false },
+      { path: 'b.json', explicitTranscript: true },
+      { path: 'c.md', explicitTranscript: true },
+    ]);
+
+    expect(() => parseCliArgs(['a.md', 'b.md', '--out', 'single.json'], {})).toThrow(/--out-dir/);
+    expect(() => parseCliArgs(['a.md', '--out', 'single.json', '--out-dir', 'out'], {})).toThrow(/not both/);
+    expect(() => parseCliArgs(['a.md', '--request-reading'], {})).toThrow(/--request-reading requires --import/);
 
     expect(() =>
       parseCliArgs(['--input-transcript', 'a.json', '--import'], {}),
     ).toThrow(/--import requires --language/);
+    // --map is no longer required upfront because recognized speaker roles resolve automatically after parsing.
     expect(() =>
       parseCliArgs(['--input-transcript', 'a.json', '--import', '--language', 'en'], {}),
-    ).toThrow(/--import requires --map/);
-    expect(() =>
-      parseCliArgs(
-        ['--input-transcript', 'a.json', '--import', '--language', 'en', '--map', 'A=participant'],
-        {},
-      ),
     ).toThrow(/--import requires --url/);
     expect(() =>
       parseCliArgs(
@@ -102,14 +122,34 @@ describe('scripts/transcribe-import.mjs CLI argument validation and help', () =>
           '--import',
           '--language',
           'en',
-          '--map',
-          'A=participant',
           '--url',
           'http://remote.example.com',
         ],
         {},
       ),
     ).toThrow(/https:\/\//);
+
+    const noMapImport = parseCliArgs(
+      [
+        'notes.md',
+        '--import',
+        '--request-reading',
+        '--language',
+        'en',
+        '--url',
+        'https://interviews.example.org',
+        '--study',
+        'study-1',
+      ],
+      {},
+    );
+    expect(noMapImport).toMatchObject({
+      inputTranscriptPath: 'notes.md',
+      speakerMapping: null,
+      autoMap: false,
+      shouldPush: true,
+      requestReading: true,
+    });
 
     expect(parseConductedAt('2026-12-18')).toBe(Date.UTC(2026, 11, 18, 12, 0, 0, 0));
     expect(parseConductedAt('2026-12-18T14:30:00Z')).toBe(Date.UTC(2026, 11, 18, 14, 30, 0, 0));
@@ -814,6 +854,734 @@ describe('Cloudflare Access personal JWT auth and /mcp JSON-RPC push', () => {
       ).rejects.toThrow(/personal researcher Cloudflare Access JWT/);
 
       expect(geminiSpy).not.toHaveBeenCalled();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('shared parseTranscript parity (.md/.txt, CJK roles, opaque fail-closed vs --auto-map)', () => {
+  it('parses English .md and CJK .txt transcripts and auto-resolves recognized role labels without --map', () => {
+    const md = [
+      '**Interviewer:** What changed after the new handoff form?',
+      '**Participant:** Nurses stopped rewriting notes on paper.',
+      '**System:** Recording paused briefly.',
+    ].join('\n\n');
+    const parsedMd = parsePreDiarizedTranscript(md, 'ward-notes.md');
+    expect(parsedMd.format).toBe('markdown');
+    expect(parsedMd.speakers).toEqual(['Interviewer', 'Participant', 'System']);
+
+    const mergedMd = mapAndMergeSegments(parsedMd.segments, null, { format: parsedMd.format });
+    expect(mergedMd.resolvedMapping).toEqual({
+      Interviewer: 'interviewer',
+      Participant: 'participant',
+      System: 'omit',
+    });
+    expect(mergedMd.turns).toEqual([
+      { role: 'interviewer', speaker: 'Interviewer', text: 'What changed after the new handoff form?', offsetMs: null },
+      { role: 'participant', speaker: 'Participant', text: 'Nurses stopped rewriting notes on paper.', offsetMs: null },
+    ]);
+
+    const cjk = '访谈者：今天的工作流程顺利吗？\n受访者：交接班比以前清楚很多。\n';
+    const parsedCjk = parsePreDiarizedTranscript(cjk, 'interview-cn.txt');
+    expect(parsedCjk.format).toBe('markdown');
+    expect(parsedCjk.speakers).toEqual(['访谈者', '受访者']);
+
+    const mergedCjk = mapAndMergeSegments(parsedCjk.segments, null, { format: parsedCjk.format });
+    expect(mergedCjk.resolvedMapping).toEqual({
+      访谈者: 'interviewer',
+      受访者: 'participant',
+    });
+    expect(mergedCjk.participantTurns).toBe(1);
+
+    // .txt containing raw WebVTT auto-detects as VTT via formatHintFromFileName -> undefined.
+    const vttInTxt = parsePreDiarizedTranscript(
+      'WEBVTT\n\n00:00:02.000 --> 00:00:05.000\n<v Interviewer>Welcome</v>\n',
+      'zoom-export.txt',
+    );
+    expect(vttInTxt.format).toBe('vtt');
+    expect(vttInTxt.segments[0].offsetMs).toBe(2_000);
+  });
+
+  it('fails closed on opaque speakers without --map and resolves positionally only when --auto-map is passed', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-opaque-'));
+    try {
+      const mdPath = path.join(dir, 'field.md');
+      await writeFile(
+        mdPath,
+        'Speaker 1: How do you prepare for night shifts?\nAlice: I review the ward board first.\n',
+        'utf8',
+      );
+
+      const fetchSpy = vi.fn();
+      await expect(
+        runCli(
+          [
+            mdPath,
+            '--import',
+            '--url',
+            'https://interviews.example.org',
+            '--study',
+            'study-1',
+            '--language',
+            'en',
+          ],
+          {
+            env: { OI_ACCESS_TOKEN: PERSONAL_JWT },
+            fetchImpl: fetchSpy,
+          },
+        ),
+      ).rejects.toThrow(/Unmapped speaker\(s\): "Speaker 1", "Alice"/);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      let stdoutText = '';
+      const okFetch = vi.fn(async () => ({
+        status: 200,
+        ok: true,
+        headers: new Headers(),
+        json: async () => ({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'imported',
+                  interview: { id: 'int-auto-1', number: 2 },
+                  replayed: false,
+                }),
+              },
+            ],
+          },
+        }),
+      }));
+
+      const res = await runCli(
+        [
+          mdPath,
+          '--import',
+          '--auto-map',
+          '--url',
+          'https://interviews.example.org',
+          '--study',
+          'study-1',
+          '--language',
+          'en',
+        ],
+        {
+          env: { OI_ACCESS_TOKEN: PERSONAL_JWT },
+          stdout: { write: (chunk: string) => { stdoutText += chunk; } },
+          fetchImpl: okFetch,
+        },
+      );
+
+      expect(res.exitCode).toBe(0);
+      expect(stdoutText).toContain('Imported Interview 2 (int-auto-1).');
+      expect(okFetch).toHaveBeenCalledTimes(1);
+      const sentBody = JSON.parse(String((okFetch.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+      expect(sentBody.params.arguments.input.turns).toEqual([
+        { role: 'interviewer', speaker: 'Speaker 1', text: 'How do you prepare for night shifts?', offsetMs: null },
+        { role: 'participant', speaker: 'Alice', text: 'I review the ward board first.', offsetMs: null },
+      ]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('batch inputs, directory scanning, --out-dir disambiguation, and batch --dry-run', () => {
+  it('flat-scans directories lexicographically, ignores dotfiles/unsupported files, and rejects empty directories', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-dir-'));
+    const emptyDir = path.join(dir, 'empty');
+    const nestedDir = path.join(dir, 'nested');
+    try {
+      await mkdir(emptyDir, { recursive: true });
+      await mkdir(nestedDir, { recursive: true });
+      await writeFile(path.join(dir, '.hidden.vtt'), 'WEBVTT\n', 'utf8');
+      await writeFile(path.join(dir, 'readme.pdf'), 'not supported', 'utf8');
+      await writeFile(path.join(nestedDir, 'ignored.md'), 'Interviewer: hi\n', 'utf8');
+      await writeFile(path.join(dir, '02-notes.md'), 'Interviewer: Q\nParticipant: A\n', 'utf8');
+      await writeFile(path.join(dir, '01-audio.m4a'), Buffer.from('fake-m4a'));
+      await writeFile(path.join(dir, '03-call.vtt'), 'WEBVTT\n', 'utf8');
+
+      const resolved = await resolveInputFiles([dir]);
+      expect(resolved).toEqual([
+        { kind: 'audio', path: path.join(dir, '01-audio.m4a'), mimeType: 'audio/mp4' },
+        { kind: 'transcript', path: path.join(dir, '02-notes.md') },
+        { kind: 'transcript', path: path.join(dir, '03-call.vtt') },
+      ]);
+
+      await writeFile(path.join(emptyDir, 'notes.pdf'), 'pdf', 'utf8');
+      await expect(resolveInputFiles([emptyDir])).rejects.toThrow(/contains no supported/);
+      await expect(resolveInputFiles([path.join(dir, 'readme.pdf')])).rejects.toThrow(/Unsupported file/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('disambiguates duplicate stems in --out-dir, rejects --out on >1 directory files, and prints aggregate batch --dry-run', async () => {
+    expect(
+      assignOutDirPaths(['/a/interview.m4a', '/b/interview.vtt', '/c/INTERVIEW.md', '/d/other.txt'], '/out'),
+    ).toEqual([
+      '/out/interview.diarized.json',
+      '/out/interview-2.diarized.json',
+      '/out/INTERVIEW-3.diarized.json',
+      '/out/other.diarized.json',
+    ]);
+
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-outdir-'));
+    const subA = path.join(dir, 'a');
+    const subB = path.join(dir, 'b');
+    const outDir = path.join(dir, 'out');
+    try {
+      await mkdir(subA, { recursive: true });
+      await mkdir(subB, { recursive: true });
+      await writeFile(
+        path.join(subA, 'session.md'),
+        'Interviewer: Welcome.\nParticipant: Glad to be here.\n',
+        'utf8',
+      );
+      await writeFile(
+        path.join(subB, 'session.txt'),
+        'Speaker 1: What happened next?\nSpeaker 2: We rolled back the change.\n',
+        'utf8',
+      );
+      await writeFile(
+        path.join(subA, 'second.txt'),
+        '访谈者：你好。\n受访者：你好。\n',
+        'utf8',
+      );
+
+      // --out fails when directory expands to >1 files.
+      await expect(
+        runCli([subA, '--out', path.join(dir, 'one.json')]),
+      ).rejects.toThrow(/Use --out-dir/);
+
+      let stdoutText = '';
+      let stderrText = '';
+      const res = await runCli(
+        [path.join(subA, 'session.md'), path.join(subB, 'session.txt'), '--out-dir', outDir, '--dry-run'],
+        {
+          stdout: { write: (chunk: string) => { stdoutText += chunk; } },
+          stderr: { write: (chunk: string) => { stderrText += chunk; } },
+        },
+      );
+
+      expect(res.exitCode).toBe(0);
+      expect(stderrText).toContain('session.diarized.json');
+      expect(stderrText).toContain('session-2.diarized.json');
+
+      const firstWritten = JSON.parse(await readFile(path.join(outDir, 'session.diarized.json'), 'utf8'));
+      const secondWritten = JSON.parse(await readFile(path.join(outDir, 'session-2.diarized.json'), 'utf8'));
+      expect(firstWritten.turns).toHaveLength(2);
+      expect(secondWritten.turns).toHaveLength(2);
+
+      // Batch dry-run prints per-file summaries + aggregate speaker table + suggested --map.
+      expect(stdoutText).toContain('Dry-run batch summary (2 files)');
+      expect(stdoutText).toContain('[1/2]');
+      expect(stdoutText).toContain('[2/2]');
+      expect(stdoutText).toContain('Batch speaker summary (4 distinct speakers across 2 files)');
+      expect(stdoutText).toContain('Interviewer (1 turn, 1 file -> interviewer (auto))');
+      expect(stdoutText).toContain('Suggested batch mapping flag: --map "Speaker 1=participant,Speaker 2=participant"');
+
+      const batchSummaryAllResolved = formatBatchDryRunSummary([
+        {
+          inputPath: 'a.md',
+          sourceLabel: 'a.md',
+          segments: [
+            { speaker: 'Interviewer', text: 'Q', offsetMs: null },
+            { speaker: 'Participant', text: 'A', offsetMs: null },
+          ],
+        },
+        {
+          inputPath: 'b.txt',
+          sourceLabel: 'b.txt',
+          segments: [
+            { speaker: '访谈者', text: '问', offsetMs: null },
+            { speaker: '受访者', text: '答', offsetMs: null },
+          ],
+        },
+      ]);
+      expect(batchSummaryAllResolved).toContain('All batch speakers resolved.');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('/mcp importInterviews batching, chunking, replay idempotency, and --request-reading', () => {
+  it('builds importInterviews wire payloads, chunks under byte & item caps, and rejects oversized single transcripts', () => {
+    const req = buildMcpBatchImportRequest({
+      installationUrl: 'https://interviews.example.org',
+      accessToken: PERSONAL_JWT,
+      studyId: 'study-batch',
+      language: 'en',
+      items: [
+        {
+          idempotencyKey: 'a'.repeat(64),
+          language: 'en',
+          turns: [{ role: 'participant', speaker: 'P1', text: 'First', offsetMs: 0 }],
+          conductedAt: Date.UTC(2026, 11, 18, 12, 0, 0, 0),
+          sourceLabel: 'p01.md',
+        },
+      ],
+    });
+    expect(req.payload).toEqual({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'call_operation',
+        arguments: {
+          operation: 'importInterviews',
+          input: {
+            studyId: 'study-batch',
+            language: 'en',
+            items: [
+              {
+                idempotencyKey: 'a'.repeat(64),
+                language: 'en',
+                turns: [{ role: 'participant', speaker: 'P1', text: 'First', offsetMs: 0 }],
+                conductedAt: Date.UTC(2026, 11, 18, 12, 0, 0, 0),
+                sourceLabel: 'p01.md',
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    // Item-count chunking: 55 small items -> 50 + 5.
+    const fiftyFive = Array.from({ length: 55 }, (_, i) => ({
+      idempotencyKey: String(i).padStart(64, '0'),
+      turns: [{ role: 'participant' as const, speaker: 'P', text: `Answer ${i}`, offsetMs: null }],
+      sourceLabel: `file-${i}.md`,
+    }));
+    const itemChunks = chunkBatchImportItems({ studyId: 'study-batch', language: 'en', items: fiftyFive });
+    expect(itemChunks.map((c) => c.length)).toEqual([MAX_BATCH_IMPORT_ITEMS, 5]);
+
+    // Byte-cap chunking: 3 items of ~700 KiB each -> chunk 1 (2 items ~1.4 MiB), chunk 2 (1 item ~700 KiB).
+    const largeTurns = Array.from({ length: 37 }, () => ({
+      role: 'participant' as const,
+      speaker: 'P1',
+      text: 'z'.repeat(19_000),
+      offsetMs: null,
+    }));
+    const largeItems = [0, 1, 2].map((i) => ({
+      idempotencyKey: String(i).padStart(64, 'b'),
+      turns: largeTurns,
+      sourceLabel: `large-${i}.json`,
+    }));
+    const byteChunks = chunkBatchImportItems({ studyId: 'study-batch', language: 'en', items: largeItems });
+    expect(byteChunks.map((c) => c.length)).toEqual([2, 1]);
+    for (const chunk of byteChunks) {
+      const built = buildMcpBatchImportRequest({
+        installationUrl: 'https://interviews.example.org',
+        accessToken: PERSONAL_JWT,
+        studyId: 'study-batch',
+        language: 'en',
+        items: chunk,
+      });
+      expect(Buffer.byteLength(built.init.body, 'utf8')).toBeLessThanOrEqual(MCP_MAX_BODY_BYTES);
+    }
+
+    // Single transcript exceeding 2 MiB fails with clear --out / --out-dir fallback message.
+    const oversizedSingle = {
+      idempotencyKey: 'f'.repeat(64),
+      turns: Array.from({ length: 115 }, () => ({
+        role: 'participant' as const,
+        speaker: 'P1',
+        text: 'x'.repeat(19_000),
+        offsetMs: null,
+      })),
+      sourceLabel: 'huge.json',
+    };
+    expect(() =>
+      chunkBatchImportItems({ studyId: 'study-batch', language: 'en', items: [oversizedSingle] }),
+    ).toThrow(/huge\.json[\s\S]*2 MiB[\s\S]*--out-dir/);
+  });
+
+  it('pushes multi-chunk importInterviews batches, merges global indices, and reports invalid-items clearly', async () => {
+    const items = [0, 1, 2].map((i) => ({
+      idempotencyKey: String(i).padStart(64, 'c'),
+      turns: [{ role: 'participant' as const, speaker: 'P', text: `Transcript ${i}`, offsetMs: null }],
+      sourceLabel: `p0${i + 1}.md`,
+    }));
+
+    const sentChunks: number[] = [];
+    let callIdx = 0;
+    const reply = await pushBatchImportViaMcp({
+      installationUrl: 'https://interviews.example.org',
+      accessToken: PERSONAL_JWT,
+      studyId: 'study-1',
+      language: 'en',
+      items,
+      maxItems: 2,
+      fetchImpl: async (_url, init) => {
+        const parsed = JSON.parse(String(init?.body));
+        expect(parsed.params.arguments.operation).toBe('importInterviews');
+        const chunkItems = parsed.params.arguments.input.items as Array<{ idempotencyKey: string }>;
+        sentChunks.push(chunkItems.length);
+        const batchNum = callIdx;
+        callIdx += 1;
+        return {
+          status: 200,
+          ok: true,
+          headers: new Headers(),
+          json: async () => ({
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    status: 'completed',
+                    importedCount: chunkItems.length,
+                    replayedCount: batchNum === 0 ? 1 : 0,
+                    failedCount: 0,
+                    results: chunkItems.map((it, localIdx) => ({
+                      index: localIdx,
+                      idempotencyKey: it.idempotencyKey,
+                      status: 'imported',
+                      interview: { id: `int-${batchNum}-${localIdx}`, number: batchNum * 2 + localIdx + 1 },
+                      replayed: batchNum === 0 && localIdx === 0,
+                    })),
+                  }),
+                },
+              ],
+            },
+          }),
+        };
+      },
+    });
+
+    expect(sentChunks).toEqual([2, 1]);
+    expect(reply).toMatchObject({
+      status: 'completed',
+      chunks: 2,
+      importedCount: 3,
+      replayedCount: 1,
+      failedCount: 0,
+    });
+    expect(reply.results.map((r: { index: number }) => r.index)).toEqual([0, 1, 2]);
+
+    // Surfaces invalid-items errors cleanly.
+    await expect(
+      pushBatchImportViaMcp({
+        installationUrl: 'https://interviews.example.org',
+        accessToken: PERSONAL_JWT,
+        studyId: 'study-1',
+        language: 'en',
+        items: items.slice(0, 1),
+        fetchImpl: async () => ({
+          status: 200,
+          ok: true,
+          headers: new Headers(),
+          json: async () => ({
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    status: 'invalid-items',
+                    errors: [
+                      {
+                        index: 0,
+                        idempotencyKey: items[0].idempotencyKey,
+                        sourceLabel: 'p01.md',
+                        reason: 'unmapped-speaker',
+                        error: 'Speaker not mapped',
+                        unmappedSpeakers: ['Alice'],
+                      },
+                    ],
+                  }),
+                },
+              ],
+            },
+          }),
+        }),
+      }),
+    ).rejects.toThrow(/p01\.md.*unmapped-speaker.*Alice/);
+  });
+
+  it('batches --request-reading in groups of 16 JSON-RPC messages and handles state-changed & limited cleanly', async () => {
+    expect(MCP_MAX_JSONRPC_BATCH).toBe(16);
+
+    const nineteenIds = Array.from({ length: 19 }, (_, i) => `interview-${i + 1}`);
+    const singleReq = buildMcpReadingBatchRequest({
+      installationUrl: 'https://interviews.example.org',
+      accessToken: PERSONAL_JWT,
+      studyId: 'study-read',
+      interviewIds: ['interview-1'],
+    });
+    expect(singleReq.payload).toEqual([
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'call_operation',
+          arguments: {
+            operation: 'requestReading',
+            input: {
+              interviewId: 'interview-1',
+              expectedGeneration: 0,
+              idempotencyKey: computeReadingIdempotencyKey('study-read', 'interview-1'),
+            },
+          },
+        },
+      },
+    ]);
+
+    // 19 interviews -> 2 JSON-RPC batch POSTs (16 + 3), mixing accepted, existing, and state-changed.
+    const batchSizes: number[] = [];
+    const okSummary = await requestReadingsViaMcp({
+      installationUrl: 'https://interviews.example.org',
+      accessToken: PERSONAL_JWT,
+      studyId: 'study-read',
+      interviewIds: nineteenIds,
+      fetchImpl: async (_url, init) => {
+        const reqs = JSON.parse(String(init?.body)) as Array<{ id: number; params: { arguments: { input: { interviewId: string } } } }>;
+        batchSizes.push(reqs.length);
+        return {
+          status: 200,
+          ok: true,
+          headers: new Headers(),
+          json: async () =>
+            reqs.map((r) => {
+              const iid = r.params.arguments.input.interviewId;
+              const body =
+                iid === 'interview-2'
+                  ? { status: 'existing', runId: 'run-2', generation: 1 }
+                  : iid === 'interview-18'
+                    ? { status: 'state-changed' }
+                    : { status: 'accepted', runId: `run-${iid}`, generation: 1 };
+              return {
+                jsonrpc: '2.0',
+                id: r.id,
+                result: { content: [{ type: 'text', text: JSON.stringify(body) }] },
+              };
+            }),
+        };
+      },
+    });
+
+    expect(batchSizes).toEqual([16, 3]);
+    expect(okSummary).toMatchObject({
+      requestedTotal: 19,
+      batchesSent: 2,
+      queuedCount: 17,
+      existingCount: 1,
+      alreadyHasReadingCount: 1,
+      limitedCount: 0,
+      failedCount: 0,
+    });
+
+    // When rate-limited in batch 1, stops before sending batch 2 and records retryAfterSeconds without throwing.
+    const limitedBatchSizes: number[] = [];
+    const limitedSummary = await requestReadingsViaMcp({
+      installationUrl: 'https://interviews.example.org',
+      accessToken: PERSONAL_JWT,
+      studyId: 'study-read',
+      interviewIds: nineteenIds,
+      fetchImpl: async (_url, init) => {
+        const reqs = JSON.parse(String(init?.body)) as Array<{ id: number }>;
+        limitedBatchSizes.push(reqs.length);
+        return {
+          status: 200,
+          ok: true,
+          headers: new Headers(),
+          json: async () =>
+            reqs.map((r, idx) => ({
+              jsonrpc: '2.0',
+              id: r.id,
+              result: {
+                content: [
+                  {
+                    type: 'text',
+                    text: JSON.stringify(
+                      idx < 14
+                        ? { status: 'accepted', runId: `run-${r.id}`, generation: 1 }
+                        : { status: 'limited', retryAfterSeconds: 45 },
+                    ),
+                  },
+                ],
+              },
+            })),
+        };
+      },
+    });
+
+    expect(limitedBatchSizes).toEqual([16]);
+    expect(limitedSummary).toMatchObject({
+      requestedTotal: 19,
+      batchesSent: 1,
+      queuedCount: 14,
+      limitedCount: 5,
+      retryAfterSeconds: 45,
+      failedCount: 0,
+    });
+  });
+
+  it('runs end-to-end directory batch --import --request-reading with deterministic replay idempotency', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-batch-e2e-'));
+    try {
+      await writeFile(
+        path.join(dir, '01-en.md'),
+        'Interviewer: How did onboarding go?\nParticipant: Very smooth with the checklist.\n',
+        'utf8',
+      );
+      await writeFile(
+        path.join(dir, '02-zh.txt'),
+        '访谈者：工具好用吗？\n受访者：导出很方便。\n',
+        'utf8',
+      );
+
+      const postedBodies: unknown[] = [];
+      const seenKeys = new Map<string, { id: string; number: number }>();
+      let nextNum = 10;
+
+      const fakeFetch = async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body));
+        postedBodies.push(body);
+
+        if (Array.isArray(body)) {
+          // JSON-RPC batch of requestReading calls
+          return {
+            status: 200,
+            ok: true,
+            headers: new Headers(),
+            json: async () =>
+              body.map((msg: { id: number; params: { arguments: { input: { interviewId: string } } } }, idx: number) => ({
+                jsonrpc: '2.0',
+                id: msg.id,
+                result: {
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify(
+                        idx === 0
+                          ? { status: 'accepted', runId: 'run-a', generation: 1 }
+                          : { status: 'state-changed' },
+                      ),
+                    },
+                  ],
+                },
+              })),
+          };
+        }
+
+        // importInterviews call
+        const items = body.params.arguments.input.items as Array<{ idempotencyKey: string }>;
+        let replayedCount = 0;
+        const results = items.map((item, idx) => {
+          const existing = seenKeys.get(item.idempotencyKey);
+          if (existing) {
+            replayedCount += 1;
+            return {
+              index: idx,
+              idempotencyKey: item.idempotencyKey,
+              status: 'imported',
+              interview: existing,
+              replayed: true,
+            };
+          }
+          const created = { id: `int-${nextNum}`, number: nextNum };
+          nextNum += 1;
+          seenKeys.set(item.idempotencyKey, created);
+          return {
+            index: idx,
+            idempotencyKey: item.idempotencyKey,
+            status: 'imported',
+            interview: created,
+            replayed: false,
+          };
+        });
+
+        return {
+          status: 200,
+          ok: true,
+          headers: new Headers(),
+          json: async () => ({
+            jsonrpc: '2.0',
+            id: 1,
+            result: {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    status: 'completed',
+                    importedCount: items.length,
+                    replayedCount,
+                    failedCount: 0,
+                    results,
+                  }),
+                },
+              ],
+            },
+          }),
+        };
+      };
+
+      let stdout1 = '';
+      const run1 = await runCli(
+        [
+          dir,
+          '--import',
+          '--request-reading',
+          '--url',
+          'https://interviews.example.org',
+          '--study',
+          'study-field',
+          '--language',
+          'en',
+        ],
+        {
+          env: { OI_ACCESS_TOKEN: PERSONAL_JWT },
+          stdout: { write: (chunk: string) => { stdout1 += chunk; } },
+          fetchImpl: fakeFetch,
+        },
+      );
+
+      expect(run1.exitCode).toBe(0);
+      expect(stdout1).toContain('Imported 2/2 interviews.');
+      expect(stdout1).toContain('Readings: queued 1 reading, 1 already had a reading.');
+      expect(postedBodies).toHaveLength(2);
+
+      // Re-run with an extra unused --map speaker: per-file resolvedMapping stays identical -> both replay!
+      let stdout2 = '';
+      const run2 = await runCli(
+        [
+          dir,
+          '--import',
+          '--map',
+          'ExtraSpeaker=participant',
+          '--url',
+          'https://interviews.example.org',
+          '--study',
+          'study-field',
+          '--language',
+          'en',
+        ],
+        {
+          env: { OI_ACCESS_TOKEN: PERSONAL_JWT },
+          stdout: { write: (chunk: string) => { stdout2 += chunk; } },
+          fetchImpl: fakeFetch,
+        },
+      );
+
+      expect(run2.exitCode).toBe(0);
+      expect(stdout2).toContain('Imported 2/2 interviews, 2 replayed.');
+      expect('batchReply' in run1 && 'batchReply' in run2).toBe(true);
+      if ('batchReply' in run1 && 'batchReply' in run2) {
+        expect(run2.batchReply.results.map((r: { idempotencyKey: string }) => r.idempotencyKey)).toEqual(
+          run1.batchReply.results.map((r: { idempotencyKey: string }) => r.idempotencyKey),
+        );
+      }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
