@@ -1,7 +1,16 @@
+import {
+  parseTranscriptSource,
+  type ParseTranscriptResult,
+  type TranscriptSegment,
+} from './parseTranscript.ts';
 import { formatRecordingOffset, parseRecordingTimestampMs } from './timestamps.ts';
 
 export type DocxXmlExtractResult =
   | { ok: true; text: string }
+  | { ok: false; reason: 'empty' | 'invalid-docx'; error: string };
+
+export type DocxXmlTranscriptResult =
+  | { ok: true; text: string; parsed: ParseTranscriptResult }
   | { ok: false; reason: 'empty' | 'invalid-docx'; error: string };
 
 const WORD_NAMESPACES = new Set([
@@ -25,6 +34,7 @@ const SKIP_WORD_ELEMENTS = new Set([
 
 const MAX_XML_DEPTH = 128;
 const MAX_XML_ELEMENTS = 500_000;
+const MAX_XML_NS_DECLARATIONS = 4_096;
 
 const XML_NAME_PATTERN = '[A-Za-z_][A-Za-z0-9_.-]*(?::[A-Za-z_][A-Za-z0-9_.-]*)?';
 const OPEN_TAG_RE = new RegExp(`^<(${XML_NAME_PATTERN})`);
@@ -103,17 +113,39 @@ const UTTERANCE_HEADER_LABELS = new Set([
   '발화',
 ]);
 
+interface NamespaceScope {
+  parent: NamespaceScope | null;
+  bindings: ReadonlyMap<string, string>;
+}
+
+interface DocxTableCell {
+  paragraphs: string[];
+  gridSpan: number;
+}
+
 type DocxBlock =
   | { kind: 'paragraph'; text: string }
   | { kind: 'blank' }
-  | { kind: 'table'; rows: string[][][] };
+  | { kind: 'table'; rows: DocxTableCell[][] };
+
+type DocxTableEntry =
+  | { kind: 'turn'; speaker: string; text: string; timestamp: string | null; offsetMs: number | null }
+  | { kind: 'text'; text: string };
 
 interface XmlFrame {
   qname: string;
   local: string;
   isWord: boolean;
-  ns: ReadonlyMap<string, string>;
+  ns: NamespaceScope;
   entersSkip: boolean;
+}
+
+function lookupNamespace(scope: NamespaceScope, prefix: string): string | undefined {
+  for (let current: NamespaceScope | null = scope; current !== null; current = current.parent) {
+    const uri = current.bindings.get(prefix);
+    if (uri !== undefined) return uri;
+  }
+  return undefined;
 }
 
 function invalid(error: string): { ok: false; reason: 'invalid-docx'; error: string } {
@@ -209,14 +241,33 @@ function joinCellSingleLine(paragraphs: readonly string[]): string {
   return paragraphs.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-function normalizeHeaderCell(paragraphs: readonly string[]): string {
-  return joinCellSingleLine(paragraphs)
-    .replace(/[:\uFF1A]+$/, '')
-    .trim()
-    .toLowerCase();
+function stripTrailingColons(value: string): string {
+  let end = value.length;
+  while (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    if (code !== 0x3a && code !== 0xff1a) break;
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
 }
 
-function parseTableTimestamp(raw: string): string | null {
+function normalizeHeaderCell(paragraphs: readonly string[]): string {
+  return stripTrailingColons(joinCellSingleLine(paragraphs)).trim().toLowerCase();
+}
+
+function formatFractionalOffset(offsetMs: number): string {
+  const totalSeconds = Math.floor(offsetMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const millis = offsetMs % 1000;
+  const h = String(hours).padStart(2, '0');
+  const m = String(minutes).padStart(2, '0');
+  const s = String(seconds).padStart(2, '0');
+  return millis > 0 ? `${h}:${m}:${s}.${String(millis).padStart(3, '0')}` : `${h}:${m}:${s}`;
+}
+
+function parseTableTimestamp(raw: string): { label: string; offsetMs: number } | null {
   let trimmed = raw.trim();
   if (!trimmed) return null;
   if (
@@ -229,20 +280,25 @@ function parseTableTimestamp(raw: string): string | null {
   const offsetMs = parseRecordingTimestampMs(trimmed);
   if (offsetMs === null) return null;
   if (/^\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d{1,3})?)?$/.test(trimmed)) {
-    return trimmed;
+    return { label: trimmed, offsetMs };
   }
-  if (/^\d{1,2}:\d{2}[.,]\d{1,3}$/.test(trimmed)) {
-    return `00:${trimmed}`;
+  const msFrac = /^(\d{1,2}):(\d{2})([.,]\d{1,3})$/.exec(trimmed);
+  if (msFrac) {
+    const mins = Number(msFrac[1]);
+    if (mins <= 59) {
+      return { label: `00:${msFrac[1].padStart(2, '0')}:${msFrac[2]}${msFrac[3]}`, offsetMs };
+    }
+    return { label: formatFractionalOffset(offsetMs), offsetMs };
   }
-  return formatRecordingOffset(offsetMs);
+  return {
+    label: offsetMs % 1000 > 0 ? formatFractionalOffset(offsetMs) : formatRecordingOffset(offsetMs),
+    offsetMs,
+  };
 }
 
 function normalizeTableSpeaker(raw: string): string | null {
-  const cleaned = raw
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[:\uFF1A]+$/, '')
-    .trim();
+  const collapsed = raw.replace(/\s+/g, ' ').trim();
+  const cleaned = stripTrailingColons(collapsed).trim();
   if (cleaned.length === 0 || cleaned.length > 60) return null;
   if (/^[-*+][ \t]/.test(cleaned) || /^#{1,6}[ \t]/.test(cleaned)) return null;
   if (/^\d+(?::\d+)*$/.test(cleaned)) return null;
@@ -252,19 +308,19 @@ function normalizeTableSpeaker(raw: string): string | null {
   return cleaned;
 }
 
-function isTranscriptTableHeaderRow(row: readonly string[][]): boolean {
-  if (row.length === 2) {
-    const h0 = normalizeHeaderCell(row[0]);
-    const h1 = normalizeHeaderCell(row[1]);
+function isTranscriptTableHeaderRow(row: readonly DocxTableCell[]): boolean {
+  if (row.length === 2 && row[0].gridSpan === 1) {
+    const h0 = normalizeHeaderCell(row[0].paragraphs);
+    const h1 = normalizeHeaderCell(row[1].paragraphs);
     return (
       (SPEAKER_HEADER_LABELS.has(h0) || TIMESTAMP_HEADER_LABELS.has(h0)) &&
       UTTERANCE_HEADER_LABELS.has(h1)
     );
   }
-  if (row.length === 3) {
-    const h0 = normalizeHeaderCell(row[0]);
-    const h1 = normalizeHeaderCell(row[1]);
-    const h2 = normalizeHeaderCell(row[2]);
+  if (row.length === 3 && row[0].gridSpan === 1 && row[1].gridSpan === 1) {
+    const h0 = normalizeHeaderCell(row[0].paragraphs);
+    const h1 = normalizeHeaderCell(row[1].paragraphs);
+    const h2 = normalizeHeaderCell(row[2].paragraphs);
     const hasSpeakerAndTime =
       (TIMESTAMP_HEADER_LABELS.has(h0) && SPEAKER_HEADER_LABELS.has(h1)) ||
       (SPEAKER_HEADER_LABELS.has(h0) && TIMESTAMP_HEADER_LABELS.has(h1));
@@ -273,47 +329,69 @@ function isTranscriptTableHeaderRow(row: readonly string[][]): boolean {
   return false;
 }
 
-function formatTableBlock(rawRows: readonly string[][][]): string[] {
-  const rows = rawRows.filter((row) => row.some((cell) => cell.length > 0));
+function formatTableBlock(rawRows: readonly DocxTableCell[][]): DocxTableEntry[] {
+  const rows = rawRows.filter((row) => row.some((cell) => cell.paragraphs.length > 0));
   if (rows.length === 0) return [];
 
-  const startIndex = isTranscriptTableHeaderRow(rows[0]) ? 1 : 0;
-  const emitted: string[] = [];
+  let headerIndex = -1;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (isTranscriptTableHeaderRow(rows[i])) {
+      headerIndex = i;
+      break;
+    }
+    if (rows[i].length !== 1) break;
+  }
+
+  const startIndex = headerIndex >= 0 ? headerIndex + 1 : 0;
+  const emitted: Array<{ entry: DocxTableEntry; banner: boolean }> = [];
   let lastSpeaker: string | null = null;
+  let hasStructuredTurns = headerIndex >= 0;
+
+  const pushEntry = (entry: DocxTableEntry, banner = false): void => {
+    if (entry.kind === 'turn') hasStructuredTurns = true;
+    emitted.push({ entry, banner });
+  };
 
   const appendContinuation = (lines: readonly string[]): void => {
     const joined = lines.join('\n');
-    if (emitted.length > 0) {
-      emitted[emitted.length - 1] = `${emitted[emitted.length - 1]}\n${joined}`;
+    const prev = emitted[emitted.length - 1]?.entry;
+    if (prev) {
+      prev.text = `${prev.text}\n${joined}`;
     } else if (lastSpeaker !== null) {
-      emitted.push(`${lastSpeaker}: ${joined}`);
+      pushEntry({ kind: 'turn', speaker: lastSpeaker, text: joined, timestamp: null, offsetMs: null });
     } else {
-      emitted.push(joined);
+      pushEntry({ kind: 'text', text: joined });
     }
   };
 
   for (let i = startIndex; i < rows.length; i += 1) {
     const cells = rows[i];
 
-    if (cells.length === 2) {
-      const c0 = joinCellSingleLine(cells[0]);
-      const c1Paras = cells[1];
+    if (cells.length === 1 && cells[0].gridSpan >= 2) {
+      const text = cells[0].paragraphs.join('\n');
+      if (text.length > 0) pushEntry({ kind: 'text', text }, true);
+      continue;
+    }
+
+    if (cells.length === 2 && cells[0].gridSpan === 1) {
+      const c0 = joinCellSingleLine(cells[0].paragraphs);
+      const c1Paras = cells[1].paragraphs;
 
       if (c1Paras.length === 0) {
-        if (c0.length > 0) emitted.push(c0);
+        if (c0.length > 0) pushEntry({ kind: 'text', text: c0 });
         continue;
       }
 
       const ts0 = parseTableTimestamp(c0);
       if (ts0 !== null) {
-        emitted.push(`[${ts0}] ${c1Paras.join('\n')}`);
+        pushEntry({ kind: 'text', text: `[${ts0.label}] ${c1Paras.join('\n')}` });
         continue;
       }
 
       const speaker = normalizeTableSpeaker(c0);
       if (speaker !== null) {
         lastSpeaker = speaker;
-        emitted.push(`${speaker}: ${c1Paras.join('\n')}`);
+        pushEntry({ kind: 'turn', speaker, text: c1Paras.join('\n'), timestamp: null, offsetMs: null });
         continue;
       }
 
@@ -322,18 +400,21 @@ function formatTableBlock(rawRows: readonly string[][][]): string[] {
         continue;
       }
 
-      emitted.push([c0, c1Paras.join('\n')].filter((part) => part.length > 0).join('\n'));
+      pushEntry({
+        kind: 'text',
+        text: [c0, c1Paras.join('\n')].filter((part) => part.length > 0).join('\n'),
+      });
       continue;
     }
 
-    if (cells.length === 3) {
-      const c0 = joinCellSingleLine(cells[0]);
-      const c1 = joinCellSingleLine(cells[1]);
-      const c2Paras = cells[2];
+    if (cells.length === 3 && cells[0].gridSpan === 1 && cells[1].gridSpan === 1) {
+      const c0 = joinCellSingleLine(cells[0].paragraphs);
+      const c1 = joinCellSingleLine(cells[1].paragraphs);
+      const c2Paras = cells[2].paragraphs;
 
       if (c2Paras.length === 0) {
         const fallback = [c0, c1].filter((part) => part.length > 0).join('\t');
-        if (fallback.length > 0) emitted.push(fallback);
+        if (fallback.length > 0) pushEntry({ kind: 'text', text: fallback });
         continue;
       }
 
@@ -345,30 +426,30 @@ function formatTableBlock(rawRows: readonly string[][][]): string[] {
 
       if (ts0 !== null && sp1 !== null) {
         lastSpeaker = sp1;
-        emitted.push(`[${ts0}] ${sp1}: ${utterance}`);
+        pushEntry({ kind: 'turn', speaker: sp1, text: utterance, timestamp: ts0.label, offsetMs: ts0.offsetMs });
         continue;
       }
       if (sp0 !== null && ts1 !== null) {
         lastSpeaker = sp0;
-        emitted.push(`[${ts1}] ${sp0}: ${utterance}`);
+        pushEntry({ kind: 'turn', speaker: sp0, text: utterance, timestamp: ts1.label, offsetMs: ts1.offsetMs });
         continue;
       }
       if (ts0 !== null && c1.length === 0 && lastSpeaker !== null) {
-        emitted.push(`[${ts0}] ${lastSpeaker}: ${utterance}`);
+        pushEntry({ kind: 'turn', speaker: lastSpeaker, text: utterance, timestamp: ts0.label, offsetMs: ts0.offsetMs });
         continue;
       }
       if (ts1 !== null && c0.length === 0 && lastSpeaker !== null) {
-        emitted.push(`[${ts1}] ${lastSpeaker}: ${utterance}`);
+        pushEntry({ kind: 'turn', speaker: lastSpeaker, text: utterance, timestamp: ts1.label, offsetMs: ts1.offsetMs });
         continue;
       }
       if (c0.length === 0 && sp1 !== null) {
         lastSpeaker = sp1;
-        emitted.push(`${sp1}: ${utterance}`);
+        pushEntry({ kind: 'turn', speaker: sp1, text: utterance, timestamp: null, offsetMs: null });
         continue;
       }
       if (sp0 !== null && c1.length === 0) {
         lastSpeaker = sp0;
-        emitted.push(`${sp0}: ${utterance}`);
+        pushEntry({ kind: 'turn', speaker: sp0, text: utterance, timestamp: null, offsetMs: null });
         continue;
       }
       if (c0.length === 0 && c1.length === 0 && lastSpeaker !== null) {
@@ -376,25 +457,47 @@ function formatTableBlock(rawRows: readonly string[][][]): string[] {
         continue;
       }
 
-      emitted.push([c0, c1, utterance].filter((part) => part.length > 0).join('\n'));
+      pushEntry({
+        kind: 'text',
+        text: [c0, c1, utterance].filter((part) => part.length > 0).join('\n'),
+      });
       continue;
     }
 
     const flat = cells
-      .map((cell) => cell.join('\n'))
+      .map((cell) => cell.paragraphs.join('\n'))
       .filter((part) => part.length > 0)
       .join('\n');
     if (flat.length > 0) {
-      emitted.push(flat);
+      pushEntry({ kind: 'text', text: flat }, cells.some((cell) => cell.gridSpan >= 2));
     }
   }
 
-  return emitted;
+  return emitted
+    .filter((item) => !(hasStructuredTurns && item.banner))
+    .map((item) => item.entry);
 }
 
-function blocksToText(blocks: readonly DocxBlock[]): string {
+function formatEntryText(entry: DocxTableEntry): string {
+  if (entry.kind === 'text') return entry.text;
+  return entry.timestamp !== null
+    ? `[${entry.timestamp}] ${entry.speaker}: ${entry.text}`
+    : `${entry.speaker}: ${entry.text}`;
+}
+
+function blocksToTranscript(blocks: readonly DocxBlock[]): { text: string; items: DocxTableEntry[] } {
   let out = '';
   let lastKind: 'none' | 'paragraph' | 'blank' | 'table' = 'none';
+  const items: DocxTableEntry[] = [];
+
+  const appendTextItem = (text: string, sep: '\n' | '\n\n'): void => {
+    const prev = items[items.length - 1];
+    if (prev && prev.kind === 'text') {
+      prev.text += `${sep}${text}`;
+    } else {
+      items.push({ kind: 'text', text });
+    }
+  };
 
   for (const block of blocks) {
     if (block.kind === 'blank') {
@@ -410,26 +513,82 @@ function blocksToText(blocks: readonly DocxBlock[]): string {
       } else {
         out += `\n\n${block.text}`;
       }
+      appendTextItem(block.text, lastKind === 'paragraph' ? '\n' : '\n\n');
       lastKind = 'paragraph';
       continue;
     }
 
-    const tableRows = formatTableBlock(block.rows);
-    if (tableRows.length === 0) continue;
-    const tableText = tableRows.join('\n\n');
+    const tableEntries = formatTableBlock(block.rows);
+    if (tableEntries.length === 0) continue;
+    const tableText = tableEntries.map(formatEntryText).join('\n\n');
     out = out.length === 0 ? tableText : `${out}\n\n${tableText}`;
+    for (const entry of tableEntries) {
+      if (entry.kind === 'turn') {
+        items.push(entry);
+      } else {
+        appendTextItem(entry.text, '\n\n');
+      }
+    }
     lastKind = 'table';
   }
 
-  return out.trim();
+  return { text: out.trim(), items };
+}
+
+function buildParsedTranscript(text: string, items: readonly DocxTableEntry[]): ParseTranscriptResult {
+  const hasAuthoritativeTurns = items.some((item) => item.kind === 'turn');
+  if (!hasAuthoritativeTurns) {
+    return parseTranscriptSource(text);
+  }
+
+  const segments: TranscriptSegment[] = [];
+  for (const item of items) {
+    if (item.kind === 'turn') {
+      segments.push({
+        speaker: item.speaker,
+        text: item.text,
+        timestamp: item.timestamp,
+        offsetMs: item.offsetMs,
+      });
+      continue;
+    }
+    const chunkParsed = parseTranscriptSource(item.text);
+    if (chunkParsed.ok) {
+      for (const seg of chunkParsed.segments) {
+        segments.push(seg);
+      }
+    }
+  }
+
+  if (segments.length === 0) {
+    return parseTranscriptSource(text);
+  }
+
+  const speakers: string[] = [];
+  const seen = new Set<string>();
+  for (const seg of segments) {
+    if (!seen.has(seg.speaker)) {
+      seen.add(seg.speaker);
+      speakers.push(seg.speaker);
+    }
+  }
+
+  return {
+    ok: true,
+    format: 'markdown',
+    speakers,
+    segments,
+    sourceLabel: null,
+  };
 }
 
 /**
- * Extracts speaker-ready plain text from WordprocessingML `word/document.xml`,
- * excluding Track Changes deletions, field instructions, and `<mc:Fallback>`,
- * while converting 2- and 3-column transcript tables into timed speaker lines.
+ * Extracts speaker-ready plain text and authoritative parsed transcript turns from
+ * WordprocessingML `word/document.xml`, excluding Track Changes deletions (including
+ * deleted table rows), field instructions, and `<mc:Fallback>`, while preserving
+ * 2- and 3-column transcript table speaker and timestamp boundaries.
  */
-export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
+export function extractDocxXml(rawXml: string): DocxXmlTranscriptResult {
   const xml = rawXml.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   if (xml.trim().length === 0) {
     return { ok: false, reason: 'empty', error: 'Word document XML is empty.' };
@@ -441,22 +600,28 @@ export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
     return invalid('Word document XML must not contain DOCTYPE or ENTITY declarations.');
   }
 
-  const rootNs: ReadonlyMap<string, string> = new Map([['xml', XML_NAMESPACE]]);
+  const rootNs: NamespaceScope = {
+    parent: null,
+    bindings: new Map([['xml', XML_NAMESPACE]]),
+  };
   const stack: XmlFrame[] = [];
   const blocks: DocxBlock[] = [];
   const paragraphStack: string[][] = [];
 
   let position = 0;
   let elementCount = 0;
+  let nsDeclarationCount = 0;
   let rootCount = 0;
   let bodyCount = 0;
   let inBody = false;
   let skipDepth = 0;
 
   let tableDepth = 0;
-  let currentTableRows: string[][][] | null = null;
-  let currentRowCells: string[][] | null = null;
+  let currentTableRows: DocxTableCell[][] | null = null;
+  let currentRowCells: DocxTableCell[] | null = null;
+  let currentRowDeleted = false;
   let currentCellParas: string[] | null = null;
+  let currentCellGridSpan = 1;
 
   const appendToParagraph = (text: string): void => {
     if (skipDepth > 0 || !inBody || paragraphStack.length === 0) return;
@@ -495,16 +660,20 @@ export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
 
     if (frame.local === 'tc') {
       if (tableDepth === 1 && currentRowCells !== null && currentCellParas !== null) {
-        currentRowCells.push(currentCellParas);
+        currentRowCells.push({ paragraphs: currentCellParas, gridSpan: currentCellGridSpan });
         currentCellParas = null;
+        currentCellGridSpan = 1;
       }
       return;
     }
 
     if (frame.local === 'tr') {
       if (tableDepth === 1 && currentTableRows !== null && currentRowCells !== null) {
-        if (currentRowCells.length > 0) currentTableRows.push(currentRowCells);
+        if (!currentRowDeleted && currentRowCells.length > 0) {
+          currentTableRows.push(currentRowCells);
+        }
         currentRowCells = null;
+        currentRowDeleted = false;
       }
       return;
     }
@@ -618,8 +787,8 @@ export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
     let cursor = openMatch[0].length;
     const seenAttrs = new Set<string>();
     const parentNs = stack.length > 0 ? stack[stack.length - 1].ns : rootNs;
-    let ns: Map<string, string> | null = null;
-    const attrKeys: string[] = [];
+    let localBindings: Map<string, string> | null = null;
+    const attrEntries: Array<{ name: string; value: string }> = [];
 
     while (cursor < token.length) {
       ATTR_RE.lastIndex = cursor;
@@ -638,17 +807,25 @@ export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
       }
 
       if (attrName === 'xmlns') {
-        if (ns === null) ns = new Map(parentNs);
-        ns.set('', attrValue);
+        nsDeclarationCount += 1;
+        if (nsDeclarationCount > MAX_XML_NS_DECLARATIONS) {
+          return invalid('Word document XML exceeds the maximum namespace declaration limit.');
+        }
+        if (localBindings === null) localBindings = new Map();
+        localBindings.set('', attrValue);
       } else if (attrName.startsWith('xmlns:')) {
         const prefix = attrName.slice(6);
         if (prefix === 'xmlns' || !attrValue || (prefix === 'xml' && attrValue !== XML_NAMESPACE)) {
           return invalid('Word document XML contains an invalid namespace declaration.');
         }
-        if (ns === null) ns = new Map(parentNs);
-        ns.set(prefix, attrValue);
+        nsDeclarationCount += 1;
+        if (nsDeclarationCount > MAX_XML_NS_DECLARATIONS) {
+          return invalid('Word document XML exceeds the maximum namespace declaration limit.');
+        }
+        if (localBindings === null) localBindings = new Map();
+        localBindings.set(prefix, attrValue);
       } else {
-        attrKeys.push(attrName);
+        attrEntries.push({ name: attrName, value: attrValue });
       }
 
       cursor = ATTR_RE.lastIndex;
@@ -659,25 +836,27 @@ export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
       return invalid('Word document XML contains malformed tag attributes.');
     }
     const selfClosing = tail.endsWith('/>');
-    const activeNs = ns ?? parentNs;
+    const activeNs: NamespaceScope =
+      localBindings === null ? parentNs : { parent: parentNs, bindings: localBindings };
 
     const colonIndex = qname.indexOf(':');
     const prefix = colonIndex >= 0 ? qname.slice(0, colonIndex) : '';
     const local = colonIndex >= 0 ? qname.slice(colonIndex + 1) : qname;
-    if (prefix && !activeNs.has(prefix)) {
+    if (prefix && lookupNamespace(activeNs, prefix) === undefined) {
       return invalid('Word document XML references an undeclared namespace prefix.');
     }
 
-    if (attrKeys.length > 0) {
+    if (attrEntries.length > 0) {
       const expandedAttrs = new Set<string>();
-      for (const key of attrKeys) {
+      for (const { name: key } of attrEntries) {
         const keyColon = key.indexOf(':');
         const keyPrefix = keyColon >= 0 ? key.slice(0, keyColon) : '';
         const keyLocal = keyColon >= 0 ? key.slice(keyColon + 1) : key;
-        if (keyPrefix && !activeNs.has(keyPrefix)) {
+        const keyNs = keyPrefix ? lookupNamespace(activeNs, keyPrefix) : '';
+        if (keyPrefix && keyNs === undefined) {
           return invalid('Word document XML attribute references an undeclared namespace prefix.');
         }
-        const expanded = `${keyPrefix ? activeNs.get(keyPrefix) : ''}#${keyLocal}`;
+        const expanded = `${keyNs ?? ''}#${keyLocal}`;
         if (expandedAttrs.has(expanded)) {
           return invalid('Word document XML contains duplicate namespace-expanded attributes.');
         }
@@ -685,7 +864,7 @@ export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
       }
     }
 
-    const namespaceUri = activeNs.get(prefix) ?? '';
+    const namespaceUri = lookupNamespace(activeNs, prefix) ?? '';
     const isWord = WORD_NAMESPACES.has(namespaceUri);
     const isMc = namespaceUri === MARKUP_COMPAT_NAMESPACE;
 
@@ -694,6 +873,20 @@ export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
       if (rootCount !== 1 || !isWord || local !== 'document') {
         return invalid('Word document XML root element must be a WordprocessingML document.');
       }
+    }
+
+    const parentFrame = stack.length > 0 ? stack[stack.length - 1] : null;
+    if (
+      skipDepth === 0 &&
+      isWord &&
+      local === 'del' &&
+      tableDepth === 1 &&
+      currentRowCells !== null &&
+      parentFrame !== null &&
+      parentFrame.isWord &&
+      parentFrame.local === 'trPr'
+    ) {
+      currentRowDeleted = true;
     }
 
     const entersSkip = (isWord && SKIP_WORD_ELEMENTS.has(local)) || (isMc && local === 'Fallback');
@@ -715,10 +908,32 @@ export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
         } else if (local === 'tr') {
           if (tableDepth === 1 && currentTableRows !== null) {
             currentRowCells = [];
+            currentRowDeleted = false;
           }
         } else if (local === 'tc') {
           if (tableDepth === 1 && currentRowCells !== null) {
             currentCellParas = [];
+            currentCellGridSpan = 1;
+          }
+        } else if (
+          local === 'gridSpan' &&
+          tableDepth === 1 &&
+          currentCellParas !== null &&
+          parentFrame !== null &&
+          parentFrame.isWord &&
+          parentFrame.local === 'tcPr'
+        ) {
+          for (const attr of attrEntries) {
+            const attrColon = attr.name.indexOf(':');
+            const attrPrefix = attrColon >= 0 ? attr.name.slice(0, attrColon) : '';
+            const attrLocal = attrColon >= 0 ? attr.name.slice(attrColon + 1) : attr.name;
+            const attrNs = attrPrefix ? lookupNamespace(activeNs, attrPrefix) ?? '' : '';
+            if (attrLocal === 'val' && (attrPrefix === '' || WORD_NAMESPACES.has(attrNs))) {
+              const parsedSpan = Number.parseInt(attr.value.trim(), 10);
+              if (Number.isSafeInteger(parsedSpan) && parsedSpan >= 1) {
+                currentCellGridSpan = Math.min(parsedSpan, 64);
+              }
+            }
           }
         } else if (local === 'p') {
           paragraphStack.push([]);
@@ -746,10 +961,18 @@ export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
     return invalid('Word document XML is incomplete or missing a document body.');
   }
 
-  const text = blocksToText(blocks);
+  const { text, items } = blocksToTranscript(blocks);
   if (text.length === 0) {
     return { ok: false, reason: 'empty', error: 'Word document contains no readable text.' };
   }
 
-  return { ok: true, text };
+  return { ok: true, text, parsed: buildParsedTranscript(text, items) };
+}
+
+/**
+ * Extracts speaker-ready plain text from WordprocessingML `word/document.xml`.
+ */
+export function extractDocxXmlText(rawXml: string): DocxXmlExtractResult {
+  const extracted = extractDocxXml(rawXml);
+  return extracted.ok ? { ok: true, text: extracted.text } : extracted;
 }

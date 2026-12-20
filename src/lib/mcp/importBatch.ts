@@ -1,6 +1,7 @@
 import { utf8Bytes } from '@/lib/byteSize';
 import { MAX_ANSWER_CHARS, MAX_IMPORTED_TRANSCRIPT_CHARS } from '@/lib/conversation/types';
 import { INTERVIEW_LANGUAGES, isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
+import { extractDocxTranscript, MAX_DOCX_BYTES } from '@/lib/import/docx';
 import {
   MAX_SOURCE_LABEL_CHARS,
   mergeImportedSegments,
@@ -8,6 +9,7 @@ import {
   resolveSpeakerRoles,
   SPEAKER_ROLES,
   truncateUtf16,
+  type ParseTranscriptResult,
   type SpeakerMapping,
   type SpeakerRole,
   type TranscriptFormat,
@@ -32,6 +34,8 @@ import type { OperationCallOptions } from './sandbox';
 import { isRecord } from './values';
 
 export const MAX_BATCH_IMPORT_ITEMS = 50;
+/** Maximum aggregate uncompressed `.docx` XML bytes across all items in one batch (16 MiB). */
+export const MAX_BATCH_DOCX_XML_BYTES = 16 * 1024 * 1024;
 
 const STUDY_ID = /^[A-Za-z0-9-]{1,128}$/;
 const MAX_IMPORT_KEY_CHARS = 256;
@@ -42,6 +46,17 @@ const MAX_DIAGNOSTIC_SPEAKERS = 32;
 const MAX_DIAGNOSTIC_SPEAKER_CHARS = 200;
 const MAX_ERROR_TEXT_CHARS = 500;
 const MAX_INVALID_ITEMS_BYTES = MAX_RESULT_BYTES - 16_384;
+const MAX_DOCX_BASE64_CHARS = Math.ceil(MAX_DOCX_BYTES / 3) * 4;
+const INVALID_BASE64_ERROR = 'docxBase64 must be valid standard RFC-4648 base64 with no whitespace.';
+
+const BASE64_TABLE = (() => {
+  const table = new Int8Array(128).fill(-1);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  for (let i = 0; i < alphabet.length; i += 1) {
+    table[alphabet.charCodeAt(i)] = i;
+  }
+  return table;
+})();
 
 export const IMPORT_BATCH_ERROR_REASONS = [
   'duplicate-key',
@@ -64,6 +79,7 @@ export type ImportBatchItemInput = {
   sourceLabel?: string | null;
   turns?: ImportInterviewTurnInput[];
   text?: string;
+  docxBase64?: string;
   formatHint?: TranscriptFormat;
   speakerMapping?: { [speaker: string]: SpeakerRole };
 };
@@ -345,12 +361,91 @@ function validateStructuredTurns(
   return { ok: true, turns: normalized };
 }
 
-function validateAndPrepareItem(
+function decodeStrictBase64(
+  raw: string,
+): { ok: true; bytes: Uint8Array } | { ok: false; reason: 'empty' | 'invalid-item' | 'invalid-format'; error: string } {
+  if (raw.length === 0) {
+    return { ok: false, reason: 'empty', error: 'Word document is empty.' };
+  }
+  if (raw.length > MAX_DOCX_BASE64_CHARS) {
+    return { ok: false, reason: 'invalid-format', error: 'Word document exceeds the 4 MiB size limit.' };
+  }
+  if (raw.length % 4 !== 0) {
+    return { ok: false, reason: 'invalid-item', error: INVALID_BASE64_ERROR };
+  }
+
+  const len = raw.length;
+  const pad = raw.charCodeAt(len - 1) === 0x3d
+    ? (raw.charCodeAt(len - 2) === 0x3d ? 2 : 1)
+    : 0;
+  const byteLength = (len / 4) * 3 - pad;
+  if (byteLength > MAX_DOCX_BYTES) {
+    return { ok: false, reason: 'invalid-format', error: 'Word document exceeds the 4 MiB size limit.' };
+  }
+
+  const bytes = new Uint8Array(byteLength);
+  const fullEnd = pad === 0 ? len : len - 4;
+  let out = 0;
+
+  for (let i = 0; i < fullEnd; i += 4) {
+    const k0 = raw.charCodeAt(i);
+    const k1 = raw.charCodeAt(i + 1);
+    const k2 = raw.charCodeAt(i + 2);
+    const k3 = raw.charCodeAt(i + 3);
+    if ((k0 | k1 | k2 | k3) >= 128) {
+      return { ok: false, reason: 'invalid-item', error: INVALID_BASE64_ERROR };
+    }
+    const c0 = BASE64_TABLE[k0];
+    const c1 = BASE64_TABLE[k1];
+    const c2 = BASE64_TABLE[k2];
+    const c3 = BASE64_TABLE[k3];
+    if ((c0 | c1 | c2 | c3) < 0) {
+      return { ok: false, reason: 'invalid-item', error: INVALID_BASE64_ERROR };
+    }
+    bytes[out++] = (c0 << 2) | (c1 >> 4);
+    bytes[out++] = ((c1 & 0x0f) << 4) | (c2 >> 2);
+    bytes[out++] = ((c2 & 0x03) << 6) | c3;
+  }
+
+  if (pad === 2) {
+    const k0 = raw.charCodeAt(fullEnd);
+    const k1 = raw.charCodeAt(fullEnd + 1);
+    if ((k0 | k1) >= 128) {
+      return { ok: false, reason: 'invalid-item', error: INVALID_BASE64_ERROR };
+    }
+    const c0 = BASE64_TABLE[k0];
+    const c1 = BASE64_TABLE[k1];
+    if ((c0 | c1) < 0 || (c1 & 0x0f) !== 0) {
+      return { ok: false, reason: 'invalid-item', error: INVALID_BASE64_ERROR };
+    }
+    bytes[out] = (c0 << 2) | (c1 >> 4);
+  } else if (pad === 1) {
+    const k0 = raw.charCodeAt(fullEnd);
+    const k1 = raw.charCodeAt(fullEnd + 1);
+    const k2 = raw.charCodeAt(fullEnd + 2);
+    if ((k0 | k1 | k2) >= 128) {
+      return { ok: false, reason: 'invalid-item', error: INVALID_BASE64_ERROR };
+    }
+    const c0 = BASE64_TABLE[k0];
+    const c1 = BASE64_TABLE[k1];
+    const c2 = BASE64_TABLE[k2];
+    if ((c0 | c1 | c2) < 0 || (c2 & 0x03) !== 0) {
+      return { ok: false, reason: 'invalid-item', error: INVALID_BASE64_ERROR };
+    }
+    bytes[out++] = (c0 << 2) | (c1 >> 4);
+    bytes[out] = ((c1 & 0x0f) << 4) | (c2 >> 2);
+  }
+
+  return { ok: true, bytes };
+}
+
+async function validateAndPrepareItem(
   rawItem: unknown,
   index: number,
   defaultLanguage: unknown,
   seenKeys: Set<string>,
-): { ok: true; item: PreparedImportItem } | { ok: false; error: ImportBatchItemError } {
+  docxBudget: { remainingXmlBytes: number },
+): Promise<{ ok: true; item: PreparedImportItem } | { ok: false; error: ImportBatchItemError }> {
   if (!isRecord(rawItem)) {
     return {
       ok: false,
@@ -447,7 +542,8 @@ function validateAndPrepareItem(
 
   const hasTurns = rawItem.turns !== undefined;
   const hasText = rawItem.text !== undefined;
-  if (hasTurns === hasText) {
+  const hasDocx = rawItem.docxBase64 !== undefined;
+  if ([hasTurns, hasText, hasDocx].filter(Boolean).length !== 1) {
     return {
       ok: false,
       error: {
@@ -455,7 +551,7 @@ function validateAndPrepareItem(
         idempotencyKey: safeKey,
         sourceLabel: explicitSourceLabel,
         reason: 'invalid-item',
-        error: 'Provide either turns or text for each item, not both or neither.',
+        error: 'Provide exactly one of turns, text, or docxBase64 for each item.',
       },
     };
   }
@@ -476,7 +572,7 @@ function validateAndPrepareItem(
     };
   }
 
-  if (typeof rawItem.text !== 'string' || hasLoneSurrogate(rawItem.text)) {
+  if (hasDocx && rawItem.formatHint !== undefined) {
     return {
       ok: false,
       error: {
@@ -484,7 +580,7 @@ function validateAndPrepareItem(
         idempotencyKey: safeKey,
         sourceLabel: explicitSourceLabel,
         reason: 'invalid-item',
-        error: 'text must be a valid UTF-16 string.',
+        error: 'formatHint cannot be set when docxBase64 is provided.',
       },
     };
   }
@@ -506,10 +602,78 @@ function validateAndPrepareItem(
     speakerMapping = rawItem.speakerMapping;
   }
 
-  const parsed = parseTranscriptSource(
-    rawItem.text,
-    rawItem.formatHint !== undefined ? { formatHint: rawItem.formatHint as TranscriptFormat } : undefined,
-  );
+  let parsed: ParseTranscriptResult;
+  if (hasText) {
+    if (typeof rawItem.text !== 'string' || hasLoneSurrogate(rawItem.text)) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey: safeKey,
+          sourceLabel: explicitSourceLabel,
+          reason: 'invalid-item',
+          error: 'text must be a valid UTF-16 string.',
+        },
+      };
+    }
+    parsed = parseTranscriptSource(
+      rawItem.text,
+      rawItem.formatHint !== undefined ? { formatHint: rawItem.formatHint as TranscriptFormat } : undefined,
+    );
+  } else {
+    if (typeof rawItem.docxBase64 !== 'string') {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey: safeKey,
+          sourceLabel: explicitSourceLabel,
+          reason: 'invalid-item',
+          error: 'docxBase64 must be a base64-encoded string.',
+        },
+      };
+    }
+    const decoded = decodeStrictBase64(rawItem.docxBase64);
+    if (!decoded.ok) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey: safeKey,
+          sourceLabel: explicitSourceLabel,
+          reason: decoded.reason,
+          error: decoded.error,
+        },
+      };
+    }
+    if (docxBudget.remainingXmlBytes <= 0) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey: safeKey,
+          sourceLabel: explicitSourceLabel,
+          reason: 'invalid-format',
+          error: 'Batch Word document XML exceeds the 16 MiB total uncompressed size limit.',
+        },
+      };
+    }
+    const extracted = await extractDocxTranscript(decoded.bytes, { maxXmlBytes: docxBudget.remainingXmlBytes });
+    if (!extracted.ok) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey: safeKey,
+          sourceLabel: explicitSourceLabel,
+          reason: extracted.reason === 'empty' ? 'empty' : 'invalid-format',
+          error: extracted.error,
+        },
+      };
+    }
+    docxBudget.remainingXmlBytes = Math.max(0, docxBudget.remainingXmlBytes - extracted.xmlByteLength);
+    parsed = extracted.parsed;
+  }
   if (!parsed.ok) {
     return {
       ok: false,
@@ -660,12 +824,25 @@ export async function importInterviewBatch(
     return { status: 'invalid' };
   }
 
+  const isStopped = () =>
+    Boolean(options?.signal?.aborted || (options?.deadlineAt !== undefined && Date.now() >= options.deadlineAt));
+
   const prepared: PreparedImportItem[] = [];
   const errors: ImportBatchItemError[] = [];
   const seenKeys = new Set<string>();
+  const docxBudget = { remainingXmlBytes: MAX_BATCH_DOCX_XML_BYTES };
 
   for (let index = 0; index < items.length; index += 1) {
-    const result = validateAndPrepareItem(items[index], index, language, seenKeys);
+    if (isStopped()) {
+      return summarizeBatch(
+        items.map((raw, i) => ({
+          index: i,
+          idempotencyKey: isRecord(raw) ? errorKeyOf(raw.idempotencyKey) : '',
+          status: 'skipped' as const,
+        })),
+      );
+    }
+    const result = await validateAndPrepareItem(items[index], index, language, seenKeys, docxBudget);
     if (result.ok) {
       prepared.push(result.item);
     } else {
@@ -685,7 +862,7 @@ export async function importInterviewBatch(
   };
 
   for (let index = 0; index < prepared.length; index += 1) {
-    if (options?.signal?.aborted || (options?.deadlineAt !== undefined && Date.now() >= options.deadlineAt)) {
+    if (isStopped()) {
       appendSkippedFrom(index);
       break;
     }

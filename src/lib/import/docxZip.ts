@@ -11,8 +11,13 @@ export const MAX_DOCX_ZIP_ENTRIES = 512;
 
 export type DocxErrorReason = 'empty' | 'too-large' | 'invalid-docx';
 
+export interface DocxReadOptions {
+  /** Override maximum uncompressed `word/document.xml` bytes (clamped to `[0, MAX_DOCX_XML_BYTES]`). */
+  maxXmlBytes?: number;
+}
+
 export type DocxZipReadResult =
-  | { ok: true; xml: string }
+  | { ok: true; xml: string; xmlByteLength: number }
   | { ok: false; reason: DocxErrorReason; error: string };
 
 const LOCAL_HEADER_SIGNATURE = 0x04034b50;
@@ -39,7 +44,7 @@ const INFLATE_FEED_CHUNK_BYTES = 512;
 
 const DOCUMENT_XML_PATH = 'word/document.xml';
 
-const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
 
 interface ZipEntry {
   dataStart: number;
@@ -63,7 +68,8 @@ export function hasZipMagic(bytes: Uint8Array): boolean {
   );
 }
 
-function hasOle2Magic(bytes: Uint8Array): boolean {
+/** True when `bytes` begins with an OLE2 Compound Binary File (`.doc`) signature. */
+export function hasOle2Magic(bytes: Uint8Array): boolean {
   return (
     bytes.length >= 4 &&
     bytes[0] === 0xd0 &&
@@ -110,7 +116,8 @@ function validateExtraFields(view: DataView, start: number, length: number): boo
 }
 
 function locateDocumentEntry(
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  maxXmlBytes: number
 ): { ok: true; entry: ZipEntry } | { ok: false; reason: DocxErrorReason; error: string } {
   if (bytes.length === 0) {
     return fail('empty', 'Word document is empty.');
@@ -242,6 +249,9 @@ function locateDocumentEntry(
     if ((localFlags & ENCRYPTED_FLAGS_MASK) !== 0) {
       return fail('invalid-docx', 'Encrypted Word documents are not supported.');
     }
+    if ((flags & FLAG_DATA_DESCRIPTOR) !== (localFlags & FLAG_DATA_DESCRIPTOR)) {
+      return fail('invalid-docx', 'Word document ZIP local header flags do not match central directory.');
+    }
     if (localMethod !== method) {
       return fail('invalid-docx', 'Word document ZIP local header does not match central directory.');
     }
@@ -307,8 +317,13 @@ function locateDocumentEntry(
   if (!documentEntry) {
     return fail('invalid-docx', 'Word document is missing word/document.xml.');
   }
-  if (documentEntry.uncompressedSize > MAX_DOCX_XML_BYTES) {
-    return fail('too-large', 'Word document XML exceeds the 8 MiB uncompressed size limit.');
+  if (documentEntry.uncompressedSize > maxXmlBytes) {
+    return fail(
+      'too-large',
+      maxXmlBytes < MAX_DOCX_XML_BYTES
+        ? 'Word document XML exceeds the remaining uncompressed size limit.'
+        : 'Word document XML exceeds the 8 MiB uncompressed size limit.'
+    );
   }
 
   return { ok: true, entry: documentEntry };
@@ -316,7 +331,8 @@ function locateDocumentEntry(
 
 async function inflateBounded(
   compressed: Uint8Array,
-  expectedBytes: number
+  expectedBytes: number,
+  maxXmlBytes: number
 ): Promise<{ ok: true; data: Uint8Array } | { ok: false; reason: DocxErrorReason; error: string }> {
   // Feed small compressed slices so a high-ratio zip bomb cannot expand gigabytes before backpressure fires.
   let offset = 0;
@@ -341,9 +357,14 @@ async function inflateBounded(
       const { done, value } = await reader.read();
       if (done) break;
       totalBytes += value.byteLength;
-      if (totalBytes > MAX_DOCX_XML_BYTES) {
+      if (totalBytes > maxXmlBytes) {
         await reader.cancel().catch(() => undefined);
-        return fail('too-large', 'Word document XML exceeds the 8 MiB uncompressed size limit.');
+        return fail(
+          'too-large',
+          maxXmlBytes < MAX_DOCX_XML_BYTES
+            ? 'Word document XML exceeds the remaining uncompressed size limit.'
+            : 'Word document XML exceeds the 8 MiB uncompressed size limit.'
+        );
       }
       if (totalBytes > expectedBytes) {
         await reader.cancel().catch(() => undefined);
@@ -368,8 +389,18 @@ async function inflateBounded(
 }
 
 /** Extracts and verifies `word/document.xml` from a `.docx` ZIP buffer using Web Streams only. */
-export async function readDocxDocumentXml(bytes: Uint8Array): Promise<DocxZipReadResult> {
-  const located = locateDocumentEntry(bytes);
+export async function readDocxDocumentXml(
+  bytes: Uint8Array,
+  options?: DocxReadOptions
+): Promise<DocxZipReadResult> {
+  const maxXmlBytes =
+    options?.maxXmlBytes === undefined
+      ? MAX_DOCX_XML_BYTES
+      : Number.isFinite(options.maxXmlBytes)
+        ? Math.max(0, Math.min(MAX_DOCX_XML_BYTES, Math.floor(options.maxXmlBytes)))
+        : MAX_DOCX_XML_BYTES;
+
+  const located = locateDocumentEntry(bytes, maxXmlBytes);
   if (!located.ok) return located;
 
   const { entry } = located;
@@ -379,7 +410,7 @@ export async function readDocxDocumentXml(bytes: Uint8Array): Promise<DocxZipRea
   if (entry.method === METHOD_STORE) {
     xmlBytes = payload;
   } else {
-    const inflated = await inflateBounded(payload, entry.uncompressedSize);
+    const inflated = await inflateBounded(payload, entry.uncompressedSize, maxXmlBytes);
     if (!inflated.ok) return inflated;
     xmlBytes = inflated.data;
   }
@@ -393,5 +424,5 @@ export async function readDocxDocumentXml(bytes: Uint8Array): Promise<DocxZipRea
     return fail('invalid-docx', 'Word document XML is not valid UTF-8.');
   }
 
-  return { ok: true, xml };
+  return { ok: true, xml, xmlByteLength: xmlBytes.byteLength };
 }
