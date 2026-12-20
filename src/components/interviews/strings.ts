@@ -58,7 +58,7 @@ export const S = {
     title: 'Import a transcript',
     intro: 'Add an interview conducted in person, on a call or in the field. Map each speaker so participant answers can be marked, read and exported alongside other interviews.',
     file: 'Transcript file',
-    fileHint: 'Optional. Select one or more .vtt, .srt, .md, .txt, .json or .jsonl files.',
+    fileHint: 'Optional. Supports .vtt, .srt, .md, .txt, .docx, .json and .jsonl.',
     fileUnreadable: 'This file could not be read as text.',
     selectedFiles: 'Selected files',
     filesCount: (count: number) => plural(count, 'file', 'files'),
