@@ -78,7 +78,7 @@ export async function openStage(page: Page, id: string): Promise<Locator> {
   const stage = page.locator(`#${id}`);
   await expect(stage).toBeVisible();
   if ((await stage.getAttribute('data-stage')) === 'settled') {
-    await stage.getByRole('button', { name: /^Change\b/ }).click();
+    await stage.locator(`button[aria-controls="${id}-body"]`).click();
   }
   await expect(stage).toHaveAttribute('data-stage', 'open');
   return stage;

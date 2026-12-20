@@ -67,11 +67,11 @@ test('participant finishes before reading runs; background reading completes aft
   await expect(studyProgress.getByText(/1 reading ready/)).toBeVisible();
   await expect(studyProgress.getByText(/1 failed/)).toBeVisible();
   await expect(studyProgress.getByText(/unread/)).toHaveCount(0);
-  await expect(studyProgress.getByRole('link', { name: /High thinking/ })).toHaveAttribute(
+  await expect(studyProgress.getByRole('link', { name: /\(High thinking\)/ })).toHaveAttribute(
     'href',
     `/studies/${studyId}/interview-protocol#interviewer`,
   );
-  await expect(studyProgress.getByRole('link', { name: /XHigh thinking/ })).toHaveAttribute(
+  await expect(studyProgress.getByRole('link', { name: /\(XHigh thinking\)/ })).toHaveAttribute(
     'href',
     `/studies/${studyId}/analysis-protocol#models`,
   );

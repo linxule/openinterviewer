@@ -33,10 +33,14 @@ function recording(requests: Requests, reply?: () => ReturnType<InterviewsPort['
   });
 }
 
-/** Opens the choice if it is closed and takes the named model of the first service that lists it (OpenRouter lists others' models too). */
-async function chooseModel(radio: RegExp) {
-  if (within(section()).queryAllByRole('radio', { name: radio }).length === 0) fireEvent.click(within(section()).getByRole('button', { name: 'Choose the model' }));
-  fireEvent.click(within(section()).getAllByRole('radio', { name: radio })[0]);
+/** Opens the chooser if closed and picks `<provider>\u0000<model>` in `#reading-lens-model`. */
+function chooseModel(provider: string, model: string) {
+  let select = section().querySelector<HTMLSelectElement>('#reading-lens-model');
+  if (!select) {
+    fireEvent.click(within(section()).getByRole('button', { name: 'Choose the model' }));
+    select = section().querySelector<HTMLSelectElement>('#reading-lens-model')!;
+  }
+  fireEvent.change(select, { target: { value: `${provider}\u0000${model}` } });
 }
 
 describe('readings by more than one model', () => {
@@ -103,14 +107,19 @@ describe('readings by more than one model', () => {
     expect(within(section()).queryByText(/^Compared with/)).toBeNull();
   });
 
-  it('asks for a new reading by the study’s model unless another is chosen, and sends only the choice that differs', async () => {
+  it('asks for a new reading by the study’s model unless another is chosen, focuses #reading-lens-model on open and restores focus on Escape, and sends only the choice that differs', async () => {
     const requests: Requests = [];
     const study = await open(35, 'owner', recording(requests));
     // At rest with the default model, the cost paragraph stays quiet until the model chooser opens.
     expect(within(section()).queryByText(/made by/)).toBeNull();
-    fireEvent.click(within(section()).getByRole('button', { name: 'Choose the model' }));
+    const chooseBtn = within(section()).getByRole('button', { name: 'Choose the model' });
+    fireEvent.click(chooseBtn);
+    const modelSelect = section().querySelector<HTMLSelectElement>('#reading-lens-model')!;
+    expect(document.activeElement).toBe(modelSelect);
     expect(within(section()).getByText(/made by the study’s reading model/)).toBeInTheDocument();
-    fireEvent.click(within(section()).getByRole('button', { name: 'Done' }));
+    expect(within(section()).queryByRole('button', { name: 'Done' })).toBeNull();
+    fireEvent.keyDown(modelSelect, { key: 'Escape' });
+    expect(document.activeElement).toBe(chooseBtn);
     expect(within(section()).queryByText(/made by/)).toBeNull();
     fireEvent.click(within(section()).getByRole('button', { name: 'Get a new reading' }));
     await waitFor(() => expect(requests).toHaveLength(1));
@@ -119,20 +128,22 @@ describe('readings by more than one model', () => {
     expect(study.readings.at(-1)).toMatchObject({ generation: 3, model: { provider: 'claude', model: 'claude-haiku-5-5' } });
   });
 
-  it('asks for a new reading by the model that was chosen, says so, and goes back to the study’s model afterwards', async () => {
+  it('asks for a new reading by the model and thinking level that were chosen, says so, and goes back to the study’s model afterwards', async () => {
     const requests: Requests = [];
     const study = await open(35, 'owner', recording(requests));
-    await chooseModel(/^GPT-6\.2 Sol/);
+    chooseModel('openai', 'gpt-6.2-sol');
     expect(within(section()).getByText(/made by/)).toHaveTextContent('A new reading is made by openai:gpt-6.2-sol with the codebook as it stands now. The study’s reading model is unchanged');
-    fireEvent.click(within(section()).getByRole('button', { name: 'Done' }));
-    // With a non-default model active, the notice stays visible even after closing the chooser.
-    expect(within(section()).getByText(/made by/)).toHaveTextContent('A new reading is made by openai:gpt-6.2-sol with the codebook as it stands now. The study’s reading model is unchanged');
+    fireEvent.change(section().querySelector<HTMLSelectElement>('#reading-lens-effort')!, { target: { value: 'high' } });
+    expect(within(section()).getByText(/made by/)).toHaveTextContent('A new reading is made by openai:gpt-6.2-sol (High) with the codebook as it stands now. The study’s reading model is unchanged');
+    fireEvent.keyDown(section().querySelector<HTMLSelectElement>('#reading-lens-model')!, { key: 'Escape' });
+    // With a non-default model active, the notice stays visible even after collapsing the chooser.
+    expect(within(section()).getByText(/made by/)).toHaveTextContent('A new reading is made by openai:gpt-6.2-sol (High) with the codebook as it stands now. The study’s reading model is unchanged');
     fireEvent.click(within(section()).getByRole('button', { name: 'Get a new reading' }));
 
     expect(await screen.findByText(/^A new reading was asked for\./)).toBeInTheDocument();
     expect(requests).toHaveLength(1);
-    expect(requests[0].model).toEqual({ provider: 'openai', model: 'gpt-6.2-sol' });
-    expect(study.readings.at(-1)).toMatchObject({ generation: 3, model: { provider: 'openai', model: 'gpt-6.2-sol' } });
+    expect(requests[0].model).toEqual({ provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' });
+    expect(study.readings.at(-1)).toMatchObject({ generation: 3, model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' } });
     // Once it is done it is the reading shown, by the model asked of.
     fireEvent.click(await screen.findByRole('button', { name: 'Check for it' }));
     await waitFor(() => expect(made()).toHaveTextContent(/^Reading by openai:gpt-6\.2-sol, /));
@@ -142,18 +153,45 @@ describe('readings by more than one model', () => {
     expect(within(section()).getByText(/made by the study’s reading model/)).toBeInTheDocument();
   });
 
+  it('keeps an unlisted study reading model selectable in 1 click without forcing custom mode', async () => {
+    const requests: Requests = [];
+    const study = STUDIES.day60();
+    study.readingModel = { provider: 'openai', model: 'gpt-6.9-preview', effort: 'high' };
+    const shell = shellFor(study, 'owner', 35);
+    if (shell.found.status === 'found') shell.found.current.protocol.models.reading = study.readingModel;
+    const port = recording(requests)(memoryPort(study, { person: ROLES.owner.me, role: ROLES.owner.role }));
+    render(<InterviewPage {...shell} port={port} href={HREF} number={35} />);
+    await screen.findByRole('heading', { name: 'Reading' });
+
+    fireEvent.click(within(section()).getByRole('button', { name: 'Choose the model' }));
+    const modelSelect = section().querySelector<HTMLSelectElement>('#reading-lens-model')!;
+    const effortSelect = section().querySelector<HTMLSelectElement>('#reading-lens-effort')!;
+    expect(modelSelect.value).toBe('openai\u0000gpt-6.9-preview');
+    expect(effortSelect.value).toBe('high');
+    expect(section().querySelector('#reading-lens-model-id')).toBeNull();
+
+    chooseModel('openai', 'gpt-6.2-sol');
+    expect(within(section()).getByText(/made by/)).toHaveTextContent('openai:gpt-6.2-sol');
+    chooseModel('openai', 'gpt-6.9-preview');
+    fireEvent.change(effortSelect, { target: { value: 'high' } });
+    fireEvent.click(within(section()).getByRole('button', { name: 'Get a new reading' }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).not.toHaveProperty('model');
+  });
+
   it('takes a model the list does not hold, typed in, as an OpenRouter identifier', async () => {
     const requests: Requests = [];
     await open(35, 'owner', recording(requests));
-    await chooseModel(/^A model not listed/);
+    fireEvent.click(within(section()).getByRole('button', { name: 'Choose the model' }));
+    fireEvent.change(section().querySelector<HTMLSelectElement>('#reading-lens-model')!, { target: { value: '__custom__' } });
     fireEvent.change(within(section()).getByLabelText('Service'), { target: { value: 'openrouter' } });
-    fireEvent.change(within(section()).getByRole('textbox'), { target: { value: 'mistralai/mistral-large-2511' } });
+    fireEvent.change(within(section()).getByLabelText('Model identifier'), { target: { value: 'mistralai/mistral-large-2511' } });
     fireEvent.click(within(section()).getByRole('button', { name: 'Get a new reading' }));
     await waitFor(() => expect(requests).toHaveLength(1));
-    expect(requests[0].model).toEqual({ provider: 'openrouter', model: 'mistralai/mistral-large-2511' });
+    expect(requests[0].model).toEqual({ provider: 'openrouter', model: 'mistralai/mistral-large-2511', effort: 'medium' });
   });
 
-  it('repeats an unconfirmed ask with its own key, and asks afresh with a new key once the model is another', async () => {
+  it('repeats an unconfirmed ask with its own key, and asks afresh with a new key once the model or thinking level changes', async () => {
     const requests: Requests = [];
     const lost = () => Promise.resolve({ status: 'ambiguous' as const });
     await open(35, 'owner', recording(requests, lost));
@@ -165,11 +203,18 @@ describe('readings by more than one model', () => {
     await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests[1].idempotencyKey).toBe(requests[0].idempotencyKey);
 
-    await chooseModel(/^GPT-6\.2 Sol/);
+    fireEvent.click(within(section()).getByRole('button', { name: 'Choose the model' }));
+    fireEvent.change(section().querySelector<HTMLSelectElement>('#reading-lens-effort')!, { target: { value: 'max' } });
     ask();
     await waitFor(() => expect(requests).toHaveLength(3));
-    expect(requests[2].model).toEqual({ provider: 'openai', model: 'gpt-6.2-sol' });
+    expect(requests[2].model).toEqual({ provider: 'claude', model: 'claude-haiku-5-5', effort: 'max' });
     expect(requests[2].idempotencyKey).not.toBe(requests[1].idempotencyKey);
+
+    chooseModel('openai', 'gpt-6.2-sol');
+    ask();
+    await waitFor(() => expect(requests).toHaveLength(4));
+    expect(requests[3].model).toEqual({ provider: 'openai', model: 'gpt-6.2-sol', effort: 'max' });
+    expect(requests[3].idempotencyKey).not.toBe(requests[2].idempotencyKey);
   });
 
   it('lets a reader see and compare the readings but ask for none', async () => {

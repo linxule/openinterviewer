@@ -110,7 +110,9 @@ export const S = {
     costChosen: 'A new reading is made by',
     costChosenRest: 'with the codebook as it stands now. The study’s reading model is unchanged; earlier readings, and what you decided on them, are kept.',
     chooseModel: 'Choose the model',
-    modelLegend: 'Model for the new reading',
+    modelField: 'Reading model',
+    thinkingField: 'Thinking',
+    unlistedModel: 'a model not in this list',
     compare: {
       choose: 'Compare with',
       title: 'Compared with',

@@ -104,8 +104,7 @@ test('timed .vtt import, local audio seek, multi-model reading comparison, readi
 
   // Request a second reading on Interview 2 with a contrasting model (GPT-6 Luna) and verify side-by-side comparison.
   await page.getByRole('button', { name: 'Choose the model', exact: true }).click();
-  await page.getByRole('group', { name: 'OpenAI', exact: true }).getByRole('radio', { name: /GPT-6 Luna/ }).check();
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.locator('#reading-lens-model').selectOption('openai\u0000gpt-6-luna');
   await page.getByRole('button', { name: 'Get a new reading', exact: true }).click();
   await expect.poll(() => count(request, 'reading'), { timeout: 60_000 }).toBe(3);
   await expect.poll(async () => {

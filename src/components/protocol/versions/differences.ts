@@ -5,10 +5,14 @@
 // excluded because `saveInterviewProtocol` preserves the server's values for them.
 
 import { languageName, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
-import type { GuideItem, LocalizedText, Protocol } from '@/lib/protocol/types';
+import type { GuideItem, LocalizedText, ModelChoice, Protocol } from '@/lib/protocol/types';
+import { PROVIDER_MODELS } from '@/lib/providerRegistry';
 import { INTERVIEW_DEFAULT_EFFORT, REASONING_EFFORT_LABELS } from '@/lib/providers/effort';
-import { modelName } from '../Models';
 import { optionWords, S } from '../strings';
+
+function modelName(choice: ModelChoice): string {
+  return PROVIDER_MODELS[choice.provider].find((model) => model.id === choice.model)?.label ?? S.models.unlisted;
+}
 
 export interface DifferenceLine {
   /** 1-based position in its list, or null for a setting. */
