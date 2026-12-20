@@ -133,6 +133,11 @@ export function StimulusSection({
   const { said, say: sayOutcome, clear: clearOutcome, ref: outcomeRef } = useOutcome();
   const [uploading, setUploading] = useState(false);
   const [attachedFileName, setAttachedFileName] = useState<string | null>(null);
+  // Monotonic sequence for in-flight HTML file reads and uploads: switching mode,
+  // choosing another file, discarding the draft, or unmounting invalidates earlier attempts.
+  const uploadSeq = useRef(0);
+  const mode: StimulusMode = !draft.stimulus ? 'off' : draft.stimulus.source.kind;
+  const previousMode = useRef<StimulusMode>(mode);
   const remembered = useRef<{
     title: string;
     task: string;
@@ -146,6 +151,20 @@ export function StimulusSection({
       ? draft.stimulus.source
       : { kind: 'html', stimulusId: '', sha256: '' },
   });
+
+  useEffect(() => () => {
+    uploadSeq.current += 1;
+  }, []);
+
+  useEffect(() => {
+    if (previousMode.current !== mode) {
+      previousMode.current = mode;
+      if (mode !== 'html') {
+        uploadSeq.current += 1;
+        setUploading(false);
+      }
+    }
+  }, [mode]);
 
   useEffect(() => {
     if (!draft.stimulus) return;
@@ -200,7 +219,6 @@ export function StimulusSection({
     );
   }
 
-  const mode: StimulusMode = !draft.stimulus ? 'off' : draft.stimulus.source.kind;
   const appOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
 
   const setStimulus = (updater: (current: ProtocolStimulus) => ProtocolStimulus) => {
@@ -211,6 +229,8 @@ export function StimulusSection({
   };
 
   const selectMode = (nextMode: StimulusMode) => {
+    uploadSeq.current += 1;
+    setUploading(false);
     clearOutcome();
     if (nextMode === 'off') {
       change((d) => {
@@ -237,6 +257,9 @@ export function StimulusSection({
     const file = input.files?.[0];
     if (!file) return;
 
+    const seq = ++uploadSeq.current;
+    setUploading(false);
+
     if (file.size > MAX_STIMULUS_HTML_BYTES) {
       input.value = '';
       sayOutcome({ words: s.uploadTooLarge, failed: true });
@@ -247,10 +270,12 @@ export function StimulusSection({
     try {
       html = typeof file.text === 'function' ? await file.text() : await new Response(file).text();
     } catch {
+      if (uploadSeq.current !== seq) return;
       input.value = '';
       sayOutcome({ words: s.uploadFailed, failed: true });
       return;
     }
+    if (uploadSeq.current !== seq) return;
 
     if (html.trim() === '') {
       input.value = '';
@@ -264,24 +289,27 @@ export function StimulusSection({
     }
 
     const defaultTitle = file.name.replace(/\.html?$/i, '').trim();
-    // The draft as it stands when the file lands: a choice made while it uploaded is kept.
+    // The draft as it stands when the file lands: a choice made while it uploaded is kept,
+    // and an upload never re-attaches HTML if the researcher turned stimulus off or chose a URL.
     const attach = (stored: { stimulusId: string; sha256: string }) => {
       setAttachedFileName(file.name);
-      change((d) => ({
-        ...d,
-        stimulus: {
-          title: (d.stimulus?.title ?? remembered.current.title).trim() === ''
-            ? defaultTitle
-            : (d.stimulus?.title ?? remembered.current.title),
-          task: d.stimulus?.task ?? remembered.current.task,
-          source: htmlSourceAfterUpload(d.stimulus?.source.kind === 'html' ? d.stimulus.source : remembered.current.html, stored),
-        },
-      }));
+      change((d) => {
+        if (d.stimulus?.source.kind !== 'html') return d;
+        return {
+          ...d,
+          stimulus: {
+            title: d.stimulus.title.trim() === '' ? defaultTitle : d.stimulus.title,
+            task: d.stimulus.task,
+            source: htmlSourceAfterUpload(d.stimulus.source, stored),
+          },
+        };
+      });
       sayOutcome({ words: s.attached(file.name), failed: false });
     };
 
     if (!studyStored) {
       const sha256 = await sha256Hex(html);
+      if (uploadSeq.current !== seq) return;
       const localId = `stim-${sha256.slice(0, 32)}`;
       onInlineHtml(localId, html);
       attach({ stimulusId: localId, sha256 });
@@ -289,8 +317,13 @@ export function StimulusSection({
     }
 
     setUploading(true);
-    const reply = await uploadStimulus(studyId, html);
-    setUploading(false);
+    let reply: UploadStudyStimulusReply;
+    try {
+      reply = await uploadStimulus(studyId, html);
+    } finally {
+      if (uploadSeq.current === seq) setUploading(false);
+    }
+    if (uploadSeq.current !== seq) return;
 
     if (reply.status !== 'stored') {
       input.value = '';

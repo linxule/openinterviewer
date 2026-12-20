@@ -80,7 +80,7 @@ export interface ComparisonsSectionProps {
   decisions: readonly ResearcherDecision[];
   canWrite: boolean;
   port: Pick<AnalysisPlacePort, 'requestCrossCase' | 'setDecision' | 'draftFollowup' | 'saveRevision'>;
-  onReload: () => Promise<void>;
+  onReload: () => Promise<boolean>;
   onPatternDecision: (decision: PatternDecision, named?: readonly Person[]) => void;
 }
 
@@ -125,7 +125,8 @@ export function ComparisonsSection({
   const [snapshotOpen, setSnapshotOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [runBusy, setRunBusy] = useState(false);
-  const [message, setMessage] = useState<{ words: string; failed: boolean } | null>(null);
+  const [refreshBusy, setRefreshBusy] = useState(false);
+  const [message, setMessage] = useState<{ words: string; failed: boolean; canRefresh?: boolean } | null>(null);
   const [grouping, setGrouping] = useState<Grouping | null>(null);
   const [runModel, setRunModel] = useState<ModelChoice | null>(null);
   // One key for one request: other interviews, groups or models are another request, and take another key.
@@ -201,9 +202,42 @@ export function ComparisonsSection({
       : null;
 
   // Always a new sentence to draw, so saying the same words again after they were cleared still draws and focuses them.
-  const say = (words: string, failed = false) => {
-    setMessage({ words, failed });
+  const say = (words: string, failed = false, canRefresh = false) => {
+    setMessage({ words, failed, ...(canRefresh ? { canRefresh: true } : {}) });
     focusNext('message');
+  };
+
+  const tryReload = async (): Promise<boolean> => {
+    try {
+      return await onReload();
+    } catch {
+      return false;
+    }
+  };
+
+  const refreshAfterRequest = async () => {
+    setRefreshBusy(true);
+    try {
+      const reloaded = await tryReload();
+      if (reloaded) {
+        setComposerOpen(false);
+        say(S.comparisons.requested);
+      } else {
+        say(S.comparisons.requestedNotRefreshed, false, true);
+      }
+    } finally {
+      setRefreshBusy(false);
+    }
+  };
+
+  const checkActiveStatus = async () => {
+    setRefreshBusy(true);
+    try {
+      const reloaded = await tryReload();
+      if (!reloaded) say(S.reply.unavailable, true);
+    } finally {
+      setRefreshBusy(false);
+    }
   };
 
   const selection = groupedSelection(grouping, interviews);
@@ -234,13 +268,17 @@ export function ComparisonsSection({
       }
       runKeyRef.current = null;
       if (reply.status === 'accepted' || reply.status === 'existing') {
-        await onReload();
-        setComposerOpen(false);
-        say(S.comparisons.requested);
+        const reloaded = await tryReload();
+        if (reloaded) {
+          setComposerOpen(false);
+          say(S.comparisons.requested);
+        } else {
+          say(S.comparisons.requestedNotRefreshed, false, true);
+        }
         return;
       }
       if (reply.status === 'busy') {
-        await onReload();
+        await tryReload();
         say(S.comparisons.busy);
         return;
       }
@@ -473,13 +511,21 @@ export function ComparisonsSection({
       {message ? (
         <Outcome ref={messageRef} failed={message.failed} className="max-w-measure">
           {message.words}
+          {message.canRefresh ? (
+            <>
+              {' '}
+              <Button variant="text" pending={refreshBusy} onClick={() => void refreshAfterRequest()}>
+                {S.comparisons.checkStatus}
+              </Button>
+            </>
+          ) : null}
         </Outcome>
       ) : null}
 
       {activeRun ? (
         <p className="max-w-measure font-sans text-body text-ink-900">
           {S.comparisons.queued}{' '}
-          <Button variant="text" onClick={() => void onReload()}>
+          <Button variant="text" pending={refreshBusy} onClick={() => void checkActiveStatus()}>
             {S.comparisons.checkStatus}
           </Button>
         </p>

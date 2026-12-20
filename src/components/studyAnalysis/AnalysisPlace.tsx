@@ -258,14 +258,16 @@ export function AnalysisPlace({
     void loadAll();
   }, [loadAll]);
 
-  const reloadComparisons = useCallback(async () => {
+  const reloadComparisons = useCallback(async (): Promise<boolean> => {
     const reply = await port.listCrossCaseReadings({ studyId: frame.studyId });
     if (reply.status === 'cross-case-readings') {
       setPeople((prev) => withPeople(prev, reply.people));
       setComparisons(reply.readings);
       setComparisonRuns(reply.runs ?? []);
       setPatternDecisions(reply.decisions);
+      return true;
     }
+    return false;
   }, [frame.studyId, port]);
 
   const reloadQuestions = useCallback(async () => {
