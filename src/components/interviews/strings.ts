@@ -5,6 +5,18 @@
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
+const joinNumbers = (numbers: readonly number[]): string => {
+  const sorted = [...numbers].sort((a, b) => a - b);
+  if (sorted.length <= 1) return sorted.map(String).join('');
+  return `${sorted.slice(0, -1).join(', ')} and ${sorted[sorted.length - 1]}`;
+};
+
+const batchSummary = (numbers: readonly number[]): string => {
+  const count = numbers.length;
+  if (count <= 4) return `${plural(count, 'transcript', 'transcripts')} (Interviews ${joinNumbers(numbers)})`;
+  return plural(count, 'transcript', 'transcripts');
+};
+
 export const S = {
   interview: (number: number) => `Interview ${number}`,
   /** A 5.x interview's record does not say how it ended. */
@@ -46,8 +58,13 @@ export const S = {
     title: 'Import a transcript',
     intro: 'Add an interview conducted in person, on a call or in the field. Map each speaker so participant answers can be marked, read and exported alongside other interviews.',
     file: 'Transcript file',
-    fileHint: 'Optional. Supports .vtt, .srt, .md, .txt, .json and .jsonl.',
+    fileHint: 'Optional. Select one or more .vtt, .srt, .md, .txt, .json or .jsonl files.',
     fileUnreadable: 'This file could not be read as text.',
+    selectedFiles: 'Selected files',
+    filesCount: (count: number) => plural(count, 'file', 'files'),
+    usePastedText: 'Use pasted text instead',
+    removeFile: 'Remove',
+    removeFileLabel: (fileName: string) => `Remove ${fileName}`,
     text: 'Transcript text',
     textHint: 'Paste speaker-labeled lines (such as “Interviewer: …” and “Participant: …”), subtitles or JSON turns.',
     textPlaceholder: 'Interviewer: Walk me through what happened.\nParticipant: Around midnight we switched to paper charts.',
@@ -73,7 +90,9 @@ export const S = {
       reading: 'Get a reading after importing',
     },
     submit: 'Import transcript',
+    submitBatch: (count: number) => (count === 1 ? 'Import transcript' : `Import ${count} transcripts`),
     submitting: 'Importing…',
+    submittingBatch: (current: number, total: number) => `Importing ${current} of ${total}…`,
     cancel: 'Cancel',
     transcriptTooLong: (maxChars: number, actualChars: number) =>
       `Transcript exceeds the ${maxChars.toLocaleString('en-US')}-character limit (${actualChars.toLocaleString('en-US')} characters).`,
@@ -83,9 +102,44 @@ export const S = {
       `Imported Interview ${number}. The installation’s limit on AI requests is reached, so no reading was started — try again on its page in ${plural(Math.max(1, Math.ceil(seconds / 60)), 'minute', 'minutes')}.`,
     importedReadingFailed: (number: number) =>
       `Imported Interview ${number}. A reading could not be started yet — you can ask for one on its page.`,
+    importedBatch: (numbers: readonly number[]) => `Imported ${batchSummary(numbers)}.`,
+    importedBatchWithReadings: (numbers: readonly number[]) =>
+      `Imported ${batchSummary(numbers)} and asked for readings.`,
+    importedBatchReadingLimited: (
+      numbers: readonly number[],
+      requested: number,
+      notStarted: number,
+      seconds: number,
+    ) => {
+      const minutes = plural(Math.max(1, Math.ceil(seconds / 60)), 'minute', 'minutes');
+      if (requested > 0) {
+        return `Imported ${batchSummary(numbers)} and asked for ${plural(requested, 'reading', 'readings')}. The installation’s limit on AI requests was reached, so ${plural(notStarted, 'reading was', 'readings were')} not started — try again on ${notStarted === 1 ? 'its page' : 'their pages'} in ${minutes}.`;
+      }
+      return `Imported ${batchSummary(numbers)}. The installation’s limit on AI requests is reached, so no readings were started — try again on their pages in ${minutes}.`;
+    },
+    importedBatchReadingFailed: (numbers: readonly number[], requested: number, failed: number) => {
+      if (requested > 0) {
+        return `Imported ${batchSummary(numbers)} and asked for ${plural(requested, 'reading', 'readings')}. ${plural(failed, 'reading', 'readings')} could not be started yet — you can ask for ${failed === 1 ? 'one on its page' : 'them on their pages'}.`;
+      }
+      return `Imported ${batchSummary(numbers)}. Readings could not be started yet — you can ask for them on their pages.`;
+    },
     openInterview: (number: number) => `Open Interview ${number}`,
     unconfirmed: 'We couldn’t confirm whether the transcript was imported. Check the list below, or press Import transcript again to retry safely.',
     keyReused: 'This import conflicted with an earlier attempt. Press Import transcript again.',
+    batchStopped: (importedCount: number, fileName: string, reason: string) =>
+      importedCount > 0
+        ? `Imported ${plural(importedCount, 'transcript', 'transcripts')} before stopping on ${fileName}: ${reason}`
+        : `Stopped on ${fileName}: ${reason}`,
+    batchReason: {
+      ambiguous:
+        'we couldn’t confirm whether it was imported. Check the list below, or try importing the remaining files again to retry safely.',
+      'key-reused': 'this import conflicted with an earlier attempt. Try importing the remaining files again.',
+      forbidden: 'your role in this project does not let you import transcripts.',
+      'not-found': 'there is no study at this address.',
+      held: 'the installation is not taking changes at the moment. Try again in a few minutes.',
+      unavailable: 'that didn’t go through. Try importing the remaining files again.',
+      invalid: 'that transcript could not be imported as given.',
+    },
     reply: {
       forbidden: 'Your role in this project does not let you import transcripts. Nothing was saved.',
       'not-found': 'There is no study at this address. Nothing was saved.',

@@ -80,7 +80,7 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
     say: sayImported,
     clear: clearImported,
     ref: importedRef,
-  } = useOutcome<{ words: string; number: number }>();
+  } = useOutcome<{ words: string; number: number | null }>();
 
   const load = useCallback(async () => {
     const reply = await listAllInterviews(port, studyId);
@@ -129,24 +129,64 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
     setImporting(false);
   };
 
-  const handleImported = ({ interview, reading }: ImportCompleted) => {
+  const mergeImportedInterviews = (completed: readonly ImportCompleted[]) => {
+    if (completed.length === 0) return;
     setLoaded((current) => {
       const existing = current.status === 'interviews' ? current.interviews : [];
-      const merged = [interview, ...existing.filter((entry) => entry.id !== interview.id)].sort(
-        (a, b) => b.number - a.number,
-      );
+      const incomingIds = new Set(completed.map((entry) => entry.interview.id));
+      const merged = [
+        ...completed.map((entry) => entry.interview),
+        ...existing.filter((entry) => !incomingIds.has(entry.id)),
+      ].sort((a, b) => b.number - a.number);
       return { status: 'interviews', interviews: merged };
     });
+  };
+
+  const handleImported = (completed: ImportCompleted | readonly ImportCompleted[]) => {
+    const items = Array.isArray(completed) ? completed : [completed];
+    if (items.length === 0) return;
+    mergeImportedInterviews(items);
     setImporting(false);
+
+    if (items.length === 1) {
+      const [{ interview, reading }] = items;
+      const outcomeWords =
+        reading === 'requested'
+          ? S.import.importedWithReading(interview.number)
+          : reading === 'failed'
+            ? S.import.importedReadingFailed(interview.number)
+            : reading !== 'none'
+              ? S.import.importedReadingLimited(interview.number, reading.retryAfterSeconds)
+              : S.import.imported(interview.number);
+      sayImported({ words: outcomeWords, number: interview.number });
+      return;
+    }
+
+    const numbers = items.map((item) => item.interview.number);
+    let requestedCount = 0;
+    let failedCount = 0;
+    let limitedCount = 0;
+    let retryAfterSeconds = 0;
+    for (const item of items) {
+      if (item.reading === 'requested') {
+        requestedCount += 1;
+      } else if (item.reading === 'failed') {
+        failedCount += 1;
+      } else if (item.reading !== 'none') {
+        limitedCount += 1;
+        if (retryAfterSeconds === 0) retryAfterSeconds = item.reading.retryAfterSeconds;
+      }
+    }
+
     const outcomeWords =
-      reading === 'requested'
-        ? S.import.importedWithReading(interview.number)
-        : reading === 'failed'
-          ? S.import.importedReadingFailed(interview.number)
-          : reading !== 'none'
-            ? S.import.importedReadingLimited(interview.number, reading.retryAfterSeconds)
-            : S.import.imported(interview.number);
-    sayImported({ words: outcomeWords, number: interview.number });
+      limitedCount > 0
+        ? S.import.importedBatchReadingLimited(numbers, requestedCount, limitedCount + failedCount, retryAfterSeconds)
+        : failedCount > 0
+          ? S.import.importedBatchReadingFailed(numbers, requestedCount, failedCount)
+          : requestedCount > 0
+            ? S.import.importedBatchWithReadings(numbers)
+            : S.import.importedBatch(numbers);
+    sayImported({ words: outcomeWords, number: null });
   };
 
   const interviews = loaded.status === 'interviews' ? loaded.interviews : null;
@@ -179,6 +219,7 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
               port={port}
               fileInputRef={fileInputRef}
               onImported={handleImported}
+              onPartialImported={mergeImportedInterviews}
               onAmbiguous={() => void load()}
               onCancel={closeImport}
             />
@@ -186,10 +227,15 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
 
           {importedOutcome ? (
             <Outcome ref={importedRef} className="mb-6 max-w-measure">
-              {importedOutcome.words}{' '}
-              <InlineLink href={`${href}/${importedOutcome.number}`}>
-                {S.import.openInterview(importedOutcome.number)}
-              </InlineLink>
+              {importedOutcome.words}
+              {importedOutcome.number !== null ? (
+                <>
+                  {' '}
+                  <InlineLink href={`${href}/${importedOutcome.number}`}>
+                    {S.import.openInterview(importedOutcome.number)}
+                  </InlineLink>
+                </>
+              ) : null}
             </Outcome>
           ) : null}
 

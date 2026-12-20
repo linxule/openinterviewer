@@ -340,6 +340,352 @@ describe('human transcript import in the Interviews place', () => {
     expect(seenKeys[0]).toBe(seenKeys[1]);
     expect(study.interviews).toHaveLength(1);
   });
+
+  it('prefills Source note from embedded JSON sourceLabel in single mode without overwriting a custom note', async () => {
+    const { study } = openList('day1', 'editor');
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const fileInput = screen.getByLabelText('Transcript file');
+    expect(fileInput).toHaveAttribute('multiple');
+
+    const diarized = JSON.stringify({
+      sourceLabel: 'Clinic room B · transcribed by gemini',
+      turns: [
+        { speaker: 'Interviewer', text: 'How did triage start?' },
+        { speaker: 'Participant', text: 'We wrote room numbers on masking tape.' },
+      ],
+    });
+    fireEvent.change(fileInput, {
+      target: { files: [new File([diarized], 'clinic-b.json', { type: 'application/json' })] },
+    });
+
+    await screen.findByRole('list', { name: 'Speakers found' });
+    expect(screen.getByLabelText('Source note')).toHaveValue('Clinic room B · transcribed by gemini');
+
+    // Picking a second single file while Source note is still auto-filled replaces it with the new file's label.
+    const vtt = [
+      'WEBVTT',
+      '',
+      '00:00:01.000 --> 00:00:03.000',
+      '<v Interviewer>What changed next?',
+      '',
+      '00:00:04.000 --> 00:00:07.000',
+      '<v Participant>The night lead brought clipboards.',
+    ].join('\n');
+    fireEvent.change(fileInput, {
+      target: { files: [new File([vtt], 'night-lead.vtt', { type: 'text/vtt' })] },
+    });
+    await screen.findByText('The night lead brought clipboards.');
+    expect(screen.getByLabelText('Source note')).toHaveValue('night-lead.vtt');
+
+    // Once the researcher edits Source note manually, uploading another file keeps their custom note.
+    fireEvent.change(screen.getByLabelText('Source note'), { target: { value: 'Field notebook #12' } });
+    fireEvent.change(fileInput, {
+      target: { files: [new File([diarized], 'clinic-b.json', { type: 'application/json' })] },
+    });
+    await screen.findByText('We wrote room numbers on masking tape.');
+    expect(screen.getByLabelText('Source note')).toHaveValue('Field notebook #12');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    await screen.findByText(/Imported Interview 1\./);
+    expect(study.interviews[0].transcript.kind === 'imported' && study.interviews[0].transcript.sourceLabel).toBe(
+      'Field notebook #12',
+    );
+  });
+
+  it('imports a 3-file batch (.vtt, .md, .json) with unified speaker mapping, progress, and readings', async () => {
+    const readingCalls: Array<{ interviewId: string; expectedGeneration: number; idempotencyKey: string }> = [];
+    const resolvers: Array<() => void> = [];
+
+    const { study } = openList('day1', 'owner', (port) => ({
+      ...port,
+      async importInterview(input) {
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+        return port.importInterview(input);
+      },
+      async requestReading(input) {
+        readingCalls.push(input);
+        return port.requestReading(input);
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const file1 = new File(
+      [
+        [
+          'WEBVTT',
+          '',
+          '00:00:01.000 --> 00:00:04.000',
+          '<v Dr. Lin>How did the ward handle the power cut?',
+          '',
+          '00:00:05.000 --> 00:00:09.000',
+          '<v Nurse Maya>We switched to paper medication charts.',
+          '',
+          '00:00:10.000 --> 00:00:12.000',
+          '<v Observer>Alarm silenced in corridor.',
+        ].join('\n'),
+      ],
+      'ward-01.vtt',
+      { type: 'text/vtt' },
+    );
+    const file2 = new File(
+      ['Dr. Lin: What helped most at handover?\nNurse Kai: Pairing senior and junior nurses on each trolley.'],
+      'ward-02.md',
+      { type: 'text/markdown' },
+    );
+    const file3 = new File(
+      [
+        JSON.stringify({
+          sourceLabel: 'Ward C audio · transcribed by gemini',
+          turns: [
+            { speaker: 'Dr. Lin', offsetMs: 1_000, text: 'Did paper charts slow rounds down?' },
+            { speaker: 'Nurse Maya', offsetMs: 6_500, text: 'Only for the first fifteen minutes.' },
+          ],
+        }),
+      ],
+      'ward-03.json',
+      { type: 'application/json' },
+    );
+
+    fireEvent.change(screen.getByLabelText('Transcript file'), {
+      target: { files: [file1, file2, file3] },
+    });
+
+    const filesList = await screen.findByRole('list', { name: 'Selected files' });
+    expect(screen.getByText('3 files')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Transcript text')).toBeNull();
+    expect(screen.queryByLabelText('Source note')).toBeNull();
+    expect(screen.queryByLabelText('Date conducted')).toBeNull();
+    expect(within(filesList).getByText('ward-01.vtt')).toBeInTheDocument();
+    expect(within(filesList).getByText('ward-02.md')).toBeInTheDocument();
+    expect(within(filesList).getByText('ward-03.json')).toBeInTheDocument();
+    expect(within(filesList).getByText(/Ward C audio · transcribed by gemini/)).toBeInTheDocument();
+
+    // Unified speaker list aggregates counts and file counts in first-appearance order.
+    const speakersList = screen.getByRole('list', { name: 'Speakers found' });
+    const speakerRows = within(speakersList).getAllByRole('listitem');
+    expect(speakerRows.map((row) => row.querySelector('span')?.textContent)).toEqual([
+      'Dr. Lin',
+      'Nurse Maya',
+      'Observer',
+      'Nurse Kai',
+    ]);
+    expect(speakerRows[0]).toHaveTextContent('3 turns · 3 files');
+    expect(speakerRows[1]).toHaveTextContent('2 turns · 2 files');
+    expect(speakerRows[3]).toHaveTextContent('1 turn');
+    expect(speakerRows[3]).not.toHaveTextContent('1 file');
+
+    // Default role mapping omits Observer, maps Dr. Lin to Interviewer, and nurses to Participant.
+    expect(within(screen.getByRole('group', { name: 'Role for Dr. Lin' })).getByRole('radio', { name: 'Interviewer' })).toBeChecked();
+    expect(within(screen.getByRole('group', { name: 'Role for Observer' })).getByRole('radio', { name: 'Leave out' })).toBeChecked();
+    expect(within(screen.getByRole('group', { name: 'Role for Nurse Maya' })).getByRole('radio', { name: 'Participant' })).toBeChecked();
+    expect(within(screen.getByRole('group', { name: 'Role for Nurse Kai' })).getByRole('radio', { name: 'Participant' })).toBeChecked();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Get a reading after importing' }));
+    const submitButton = screen.getByRole('button', { name: 'Import 3 transcripts' });
+    expect(submitButton).toBeEnabled();
+
+    fireEvent.click(submitButton);
+    expect(await screen.findByRole('button', { name: 'Importing 1 of 3…' })).toHaveAttribute('aria-busy', 'true');
+    resolvers.shift()!();
+    expect(await screen.findByRole('button', { name: 'Importing 2 of 3…' })).toBeInTheDocument();
+    resolvers.shift()!();
+    expect(await screen.findByRole('button', { name: 'Importing 3 of 3…' })).toBeInTheDocument();
+
+    const focusedOutcome = await focusWhenDrawn(
+      () => screen.queryByText('Imported 3 transcripts (Interviews 1, 2 and 3) and asked for readings.') !== null,
+      () => {
+        resolvers.shift()!();
+      },
+    );
+    expect(focusedOutcome).toHaveAttribute('data-outcome', 'done');
+    expect(focusedOutcome).toHaveTextContent('Imported 3 transcripts (Interviews 1, 2 and 3) and asked for readings.');
+    expect(screen.queryByRole('heading', { name: 'Import a transcript' })).toBeNull();
+
+    expect(readingCalls).toHaveLength(3);
+    expect(readingCalls.every((call) => call.expectedGeneration === 0)).toBe(true);
+
+    const register = screen.getByRole('list', { name: 'Interviews' });
+    const links = within(register).getAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([`${HREF}/3`, `${HREF}/2`, `${HREF}/1`]);
+    expect(links[0]).toHaveTextContent('Ward C audio · transcribed by gemini');
+    expect(links[1]).toHaveTextContent('ward-02.md');
+    expect(links[2]).toHaveTextContent('ward-01.vtt');
+
+    expect(study.interviews).toHaveLength(3);
+    expect(study.interviews[0].transcript.kind === 'imported' && study.interviews[0].transcript.turns).toEqual([
+      { seq: 1, role: 'interviewer', speaker: 'Dr. Lin', text: 'How did the ward handle the power cut?', offsetMs: 1_000 },
+      { seq: 2, role: 'participant', speaker: 'Nurse Maya', text: 'We switched to paper medication charts.', offsetMs: 5_000 },
+    ]);
+  });
+
+  it('skips remaining requestReading calls in a batch after hitting the AI limit while still importing every file', async () => {
+    const readingCalls: string[] = [];
+
+    openList('day1', 'owner', (port) => ({
+      ...port,
+      async requestReading(input) {
+        readingCalls.push(input.interviewId);
+        if (readingCalls.length === 2) {
+          return { status: 'limited', retryAfterSeconds: 180 };
+        }
+        return port.requestReading(input);
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const files = [1, 2, 3].map(
+      (n) =>
+        new File([`Interviewer: Question ${n}?\nParticipant: Answer ${n}.`], `field-0${n}.md`, {
+          type: 'text/markdown',
+        }),
+    );
+    fireEvent.change(screen.getByLabelText('Transcript file'), { target: { files } });
+    await screen.findByRole('list', { name: 'Selected files' });
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Get a reading after importing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import 3 transcripts' }));
+
+    expect(
+      await screen.findByText(
+        'Imported 3 transcripts (Interviews 1, 2 and 3) and asked for 1 reading. The installation’s limit on AI requests was reached, so 2 readings were not started — try again on their pages in 3 minutes.',
+      ),
+    ).toBeInTheDocument();
+    // File 1 succeeded, file 2 hit limited, file 3 skipped requestReading altogether.
+    expect(readingCalls).toHaveLength(2);
+    expect(within(screen.getByRole('list', { name: 'Interviews' })).getAllByRole('link')).toHaveLength(3);
+  });
+
+  it('moves focus synchronously when removing files from a batch and transitions cleanly back to single mode (Law 13)', async () => {
+    openList('day1', 'editor');
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const goodOne = new File(
+      [
+        JSON.stringify({
+          sourceLabel: 'Clinic room A · audio',
+          turns: [
+            { speaker: 'Interviewer', text: 'First question?' },
+            { speaker: 'Participant', text: 'First answer.' },
+          ],
+        }),
+      ],
+      'good-01.json',
+      { type: 'application/json' },
+    );
+    const badTwo = new File(['   '], 'empty-02.txt', { type: 'text/plain' });
+    const goodThree = new File(['Interviewer: Third question?\nParticipant: Third answer.'], 'good-03.md', {
+      type: 'text/markdown',
+    });
+
+    fireEvent.change(screen.getByLabelText('Transcript file'), {
+      target: { files: [goodOne, badTwo, goodThree] },
+    });
+
+    const filesList = await screen.findByRole('list', { name: 'Selected files' });
+    expect(within(filesList).getByText('Transcript is empty.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import 3 transcripts' })).toBeDisabled();
+
+    // Removing the middle bad file moves focus synchronously to the next file's Remove button and enables submit.
+    const focusedAfterRemoveBad = await focusWhenDrawn(
+      () => screen.queryByRole('button', { name: 'Remove empty-02.txt' }) === null,
+      () => fireEvent.click(screen.getByRole('button', { name: 'Remove empty-02.txt' })),
+    );
+    expect(focusedAfterRemoveBad).toBe(screen.getByRole('button', { name: 'Remove good-03.md' }));
+    expect(screen.getByRole('button', { name: 'Import 2 transcripts' })).toBeEnabled();
+
+    // Removing down to 1 file seamlessly transitions back to Single Mode with that file's text and sourceLabel,
+    // and moves focus synchronously to the Transcript file input (never document.body).
+    const focusedAfterDropToSingle = await focusWhenDrawn(
+      () => screen.queryByLabelText('Transcript text') !== null,
+      () => fireEvent.click(screen.getByRole('button', { name: 'Remove good-03.md' })),
+    );
+    expect(focusedAfterDropToSingle).toBe(screen.getByLabelText('Transcript file'));
+    expect(screen.queryByRole('list', { name: 'Selected files' })).toBeNull();
+    expect(screen.getByLabelText('Source note')).toHaveValue('Clinic room A · audio');
+    expect((screen.getByLabelText('Transcript text') as HTMLTextAreaElement).value).toContain('First answer.');
+    expect(screen.getByRole('button', { name: 'Import transcript' })).toBeEnabled();
+
+    // Entering batch mode again and clicking "Use pasted text instead" clears the batch and focuses the textarea synchronously.
+    fireEvent.change(screen.getByLabelText('Transcript file'), {
+      target: { files: [goodOne, goodThree] },
+    });
+    await screen.findByRole('list', { name: 'Selected files' });
+    const focusedTextarea = await focusWhenDrawn(
+      () => screen.queryByLabelText('Transcript text') !== null,
+      () => fireEvent.click(screen.getByRole('button', { name: 'Use pasted text instead' })),
+    );
+    expect(focusedTextarea).toBe(screen.getByLabelText('Transcript text'));
+    expect(screen.getByLabelText('Transcript text')).toHaveValue('');
+  });
+
+  it('commits completed files before a mid-batch failure, preserves the failed file idempotencyKey, and finishes cleanly on retry', async () => {
+    const calls: Array<{ sourceLabel: string | null | undefined; idempotencyKey: string }> = [];
+    let failSecondAmbiguouslyOnce = true;
+
+    const { study } = openList('day1', 'owner', (port) => ({
+      ...port,
+      async importInterview(input) {
+        calls.push({ sourceLabel: input.sourceLabel, idempotencyKey: input.idempotencyKey });
+        const committed = await port.importInterview(input);
+        if (input.sourceLabel === 'field-02.md' && failSecondAmbiguouslyOnce) {
+          failSecondAmbiguouslyOnce = false;
+          return { status: 'ambiguous' };
+        }
+        return committed;
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const files = [1, 2, 3].map(
+      (n) =>
+        new File([`Interviewer: Prompt ${n}?\nParticipant: Reply ${n}.`], `field-0${n}.md`, {
+          type: 'text/markdown',
+        }),
+    );
+    fireEvent.change(screen.getByLabelText('Transcript file'), { target: { files } });
+    await screen.findByRole('list', { name: 'Selected files' });
+
+    const failedOutcome = await focusWhenDrawn(
+      () => screen.queryByText(/Imported 1 transcript before stopping on field-02\.md:/) !== null,
+      () => fireEvent.click(screen.getByRole('button', { name: 'Import 3 transcripts' })),
+    );
+    expect(failedOutcome).toHaveAttribute('data-outcome', 'failed');
+
+    // File 1 is already merged into the register below; only files 2 and 3 remain in the open form.
+    const remainingList = screen.getByRole('list', { name: 'Selected files' });
+    expect(within(remainingList).queryByText('field-01.md')).toBeNull();
+    expect(within(remainingList).getByText('field-02.md')).toBeInTheDocument();
+    expect(within(remainingList).getByText('field-03.md')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Interviews' })).getByRole('link', { name: /Interview 1/ })).toBeInTheDocument();
+
+    // Retrying imports only files 2 and 3, reuses file 2's exact idempotencyKey, and never duplicates file 1 or file 2.
+    const retryOutcome = await focusWhenDrawn(
+      () => screen.queryByText('Imported 2 transcripts (Interviews 2 and 3).') !== null,
+      () => fireEvent.click(screen.getByRole('button', { name: 'Import 2 transcripts' })),
+    );
+    expect(retryOutcome).toHaveAttribute('data-outcome', 'done');
+    expect(screen.queryByRole('heading', { name: 'Import a transcript' })).toBeNull();
+
+    expect(calls.map((call) => call.sourceLabel)).toEqual([
+      'field-01.md',
+      'field-02.md',
+      'field-02.md',
+      'field-03.md',
+    ]);
+    expect(calls[1].idempotencyKey).toBe(calls[2].idempotencyKey);
+    expect(study.interviews).toHaveLength(3);
+    expect(
+      within(screen.getByRole('list', { name: 'Interviews' }))
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('href')),
+    ).toEqual([`${HREF}/3`, `${HREF}/2`, `${HREF}/1`]);
+  });
 });
 
 describe('InterviewFacts and InterviewPage on imported transcripts', () => {

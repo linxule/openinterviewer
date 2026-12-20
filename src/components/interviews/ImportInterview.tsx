@@ -1,12 +1,36 @@
 'use client';
 
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type Ref } from 'react';
-import { Button, Choice, Facts, Field, Label, Outcome, Section, Verbatim, useOutcome } from '@/components/ui';
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type MutableRefObject,
+  type Ref,
+} from 'react';
+import {
+  Button,
+  Choice,
+  Facts,
+  Field,
+  Label,
+  Outcome,
+  Section,
+  Verbatim,
+  useFocusNext,
+  useOutcome,
+} from '@/components/ui';
 import { MAX_IMPORTED_TRANSCRIPT_CHARS } from '@/lib/conversation/types';
 import { INTERVIEW_LANGUAGES, languageName, type InterviewLanguage } from '@/lib/i18n/languages';
 import {
+  MAX_SOURCE_LABEL_CHARS,
+  defaultSpeakerRoles,
+  formatHintFromFileName,
   mergeImportedSegments,
   parseTranscriptSource,
+  type ParseTranscriptResult,
   type SpeakerMapping,
   type SpeakerRole,
   type TranscriptFormat,
@@ -16,16 +40,10 @@ import type { ImportInterviewTurnInput, InterviewListItem } from '@/lib/storage/
 import type { InterviewsPort } from './port';
 import { S } from './strings';
 
-const MAX_SOURCE_LABEL_CHARS = 500;
+export { defaultSpeakerRoles };
+
 const SAMPLE_PREVIEW_CHARS = 88;
 const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]+/g;
-
-const INTERVIEWER_LABEL_RE =
-  /^(?:interviewer|researcher|moderator|facilitator|host|question|q|访谈者|采访者|主持人|研究员|enquêteur|enquêtrice|intervieweur|intervieweuse|entrevistador|entrevistadora|インタビュアー|질문자|진행자)(?:[\s#_-]*\d+)?$/i;
-const PARTICIPANT_LABEL_RE =
-  /^(?:participant|respondent|interviewee|guest|answer|a|p|受访者|参与者|被访者|interviewé|interviewée|entrevistado|entrevistada|参加者|回答者|참여자|응답자)(?:[\s#_-]*\d+)?$/i;
-const OMIT_LABEL_RE =
-  /^(?:system|note|notes|transcriber|narrator)(?:[\s#_-]*\d+)?$/i;
 
 type AfterImport = 'none' | 'reading';
 
@@ -50,50 +68,47 @@ export interface ImportInterviewProps {
   defaultLanguage: InterviewLanguage;
   port: Pick<InterviewsPort, 'importInterview' | 'requestReading'>;
   fileInputRef?: Ref<HTMLInputElement>;
-  onImported: (completed: ImportCompleted) => void;
+  onImported: (completed: ImportCompleted | readonly ImportCompleted[]) => void;
+  onPartialImported?: (completed: readonly ImportCompleted[]) => void;
   onAmbiguous?: () => void;
   onCancel: () => void;
-}
-
-/** Smart default role assignments for detected speakers in order of first appearance. */
-export function defaultSpeakerRoles(speakers: readonly string[]): Record<string, SpeakerRole> {
-  const assigned: Record<string, SpeakerRole> = {};
-  const unmatched: string[] = [];
-
-  for (const speaker of speakers) {
-    const trimmed = speaker.trim();
-    if (OMIT_LABEL_RE.test(trimmed)) assigned[speaker] = 'omit';
-    else if (INTERVIEWER_LABEL_RE.test(trimmed)) assigned[speaker] = 'interviewer';
-    else if (PARTICIPANT_LABEL_RE.test(trimmed)) assigned[speaker] = 'participant';
-    else unmatched.push(speaker);
-  }
-
-  if (unmatched.length === 0) return assigned;
-
-  const hasInterviewer = Object.values(assigned).includes('interviewer');
-  const hasParticipant = Object.values(assigned).includes('participant');
-
-  if (speakers.length === 1) {
-    assigned[unmatched[0]] = 'participant';
-    return assigned;
-  }
-
-  for (let index = 0; index < unmatched.length; index += 1) {
-    const speaker = unmatched[index];
-    if (!hasInterviewer && !hasParticipant) {
-      assigned[speaker] = index === 0 ? 'interviewer' : 'participant';
-    } else if (hasInterviewer) {
-      assigned[speaker] = 'participant';
-    } else {
-      assigned[speaker] = index === 0 ? 'interviewer' : 'participant';
-    }
-  }
-  return assigned;
 }
 
 export type MappedImportTurnsResult =
   | { ok: true; turns: ImportInterviewTurnInput[]; participantTurns: number }
   | { ok: false; error: string };
+
+type BatchFileItem =
+  | {
+      id: string;
+      fileName: string;
+      readable: true;
+      rawText: string;
+      formatHint: TranscriptFormat | undefined;
+      parsed: ParseTranscriptResult;
+      sourceLabel: string;
+      hasEmbeddedSourceLabel: boolean;
+    }
+  | {
+      id: string;
+      fileName: string;
+      readable: false;
+      readError: string;
+      formatHint: TranscriptFormat | undefined;
+      sourceLabel: string;
+      hasEmbeddedSourceLabel: false;
+    };
+
+interface BatchFileEvaluation {
+  item: BatchFileItem;
+  mapped: MappedImportTurnsResult | null;
+  error: string | undefined;
+}
+
+type FocusTarget =
+  | { kind: 'remove'; id: string }
+  | { kind: 'file' }
+  | { kind: 'textarea' };
 
 function cleanSingleLine(raw: string, maxChars: number): string {
   return raw.replace(CONTROL_CHARS_RE, ' ').trim().slice(0, maxChars);
@@ -128,15 +143,6 @@ export function buildImportedTurns(
     })),
     participantTurns: merged.participantTurns,
   };
-}
-
-function formatHintFromFileName(fileName: string): TranscriptFormat | undefined {
-  const lower = fileName.trim().toLowerCase();
-  if (lower.endsWith('.vtt')) return 'vtt';
-  if (lower.endsWith('.srt')) return 'srt';
-  if (lower.endsWith('.jsonl')) return 'jsonl';
-  if (lower.endsWith('.json')) return 'json';
-  return undefined;
 }
 
 function readFileText(file: File): Promise<string> {
@@ -181,69 +187,268 @@ export function ImportInterview({
   port,
   fileInputRef,
   onImported,
+  onPartialImported,
   onAmbiguous,
   onCancel,
 }: ImportInterviewProps) {
   const [rawText, setRawText] = useState('');
   const [formatHint, setFormatHint] = useState<TranscriptFormat | undefined>(undefined);
   const [fileError, setFileError] = useState<string | undefined>(undefined);
+  const [batchFiles, setBatchFiles] = useState<BatchFileItem[]>([]);
   const [overrides, setOverrides] = useState<Record<string, SpeakerRole>>({});
   const [language, setLanguage] = useState<InterviewLanguage>(defaultLanguage);
   const [sourceLabel, setSourceLabel] = useState('');
   const [conductedDate, setConductedDate] = useState('');
   const [afterImport, setAfterImport] = useState<AfterImport>('none');
   const [busy, setBusy] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
 
   const { said, say, clear: clearSaid, ref: saidRef } = useOutcome<{ words: string; failed: true }>();
   const importKeyRef = useRef<{ signature: string; key: string } | null>(null);
+  const batchKeyMapRef = useRef<Map<string, { signature: string; key: string }>>(new Map());
+  const sourceLabelEditedRef = useRef(false);
+  const selectionSeqRef = useRef(0);
+  const batchIdSeqRef = useRef(0);
+
+  const internalFileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const removeButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  const assignFileInputRef = useCallback(
+    (node: HTMLInputElement | null) => {
+      internalFileInputRef.current = node;
+      if (typeof fileInputRef === 'function') {
+        fileInputRef(node);
+      } else if (fileInputRef && 'current' in fileInputRef) {
+        (fileInputRef as MutableRefObject<HTMLInputElement | null>).current = node;
+      }
+    },
+    [fileInputRef],
+  );
+
+  const focusNext = useFocusNext((target: FocusTarget) => {
+    if (target.kind === 'remove') return removeButtonRefs.current.get(target.id);
+    if (target.kind === 'file') return internalFileInputRef.current;
+    return textareaRef.current;
+  });
+
+  const batchMode = batchFiles.length > 0;
 
   const parsed = useMemo(() => {
-    if (rawText.trim() === '') return null;
+    if (batchMode || rawText.trim() === '') return null;
     return parseTranscriptSource(rawText, formatHint ? { formatHint } : undefined);
-  }, [rawText, formatHint]);
+  }, [batchMode, rawText, formatHint]);
 
-  const speakerStats = useMemo(() => {
-    if (!parsed || !parsed.ok) return new Map<string, { count: number; sample: string }>();
-    const stats = new Map<string, { count: number; sample: string }>();
+  const { activeSpeakers, speakerStats } = useMemo(() => {
+    const stats = new Map<string, { count: number; fileCount: number; sample: string }>();
+    if (batchMode) {
+      const speakers: string[] = [];
+      const seenFiles = new Map<string, Set<string>>();
+      for (const item of batchFiles) {
+        if (!item.readable || !item.parsed.ok) continue;
+        for (const segment of item.parsed.segments) {
+          const existing = stats.get(segment.speaker);
+          const preview = samplePreview(segment.text);
+          if (existing) {
+            existing.count += 1;
+            if (!existing.sample && preview) existing.sample = preview;
+            const files = seenFiles.get(segment.speaker);
+            if (files && !files.has(item.id)) {
+              files.add(item.id);
+              existing.fileCount = files.size;
+            }
+          } else {
+            speakers.push(segment.speaker);
+            seenFiles.set(segment.speaker, new Set([item.id]));
+            stats.set(segment.speaker, { count: 1, fileCount: 1, sample: preview });
+          }
+        }
+      }
+      return { activeSpeakers: speakers, speakerStats: stats };
+    }
+
+    if (!parsed || !parsed.ok) {
+      return { activeSpeakers: [] as string[], speakerStats: stats };
+    }
     for (const segment of parsed.segments) {
       const existing = stats.get(segment.speaker);
-      if (existing) existing.count += 1;
-      else stats.set(segment.speaker, { count: 1, sample: samplePreview(segment.text) });
+      const preview = samplePreview(segment.text);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.sample && preview) existing.sample = preview;
+      } else {
+        stats.set(segment.speaker, { count: 1, fileCount: 1, sample: preview });
+      }
     }
-    return stats;
-  }, [parsed]);
+    return { activeSpeakers: parsed.speakers, speakerStats: stats };
+  }, [batchMode, batchFiles, parsed]);
 
   const effectiveMapping = useMemo<Record<string, SpeakerRole>>(() => {
-    if (!parsed || !parsed.ok) return {};
-    const defaults = defaultSpeakerRoles(parsed.speakers);
+    if (activeSpeakers.length === 0) return {};
+    const defaults = defaultSpeakerRoles(activeSpeakers);
     const out: Record<string, SpeakerRole> = {};
-    for (const speaker of parsed.speakers) {
+    for (const speaker of activeSpeakers) {
       out[speaker] = Object.prototype.hasOwnProperty.call(overrides, speaker) ? overrides[speaker] : defaults[speaker];
     }
     return out;
-  }, [parsed, overrides]);
+  }, [activeSpeakers, overrides]);
 
   const mapped = useMemo(() => {
-    if (!parsed || !parsed.ok) return null;
+    if (batchMode || !parsed || !parsed.ok) return null;
     return buildImportedTurns(parsed.segments, effectiveMapping, parsed.format);
-  }, [parsed, effectiveMapping]);
+  }, [batchMode, parsed, effectiveMapping]);
+
+  const batchEvaluations = useMemo<BatchFileEvaluation[]>(() => {
+    if (!batchMode) return [];
+    return batchFiles.map((item) => {
+      if (!item.readable) {
+        return { item, mapped: null, error: item.readError };
+      }
+      if (!item.parsed.ok) {
+        return { item, mapped: null, error: item.parsed.error };
+      }
+      const itemMapped = buildImportedTurns(item.parsed.segments, effectiveMapping, item.parsed.format);
+      if (!itemMapped.ok) {
+        return { item, mapped: itemMapped, error: itemMapped.error };
+      }
+      return { item, mapped: itemMapped, error: undefined };
+    });
+  }, [batchMode, batchFiles, effectiveMapping]);
 
   const conducted = useMemo(() => parseConductedDate(conductedDate), [conductedDate]);
 
   const onFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(event.target.files ?? []);
+    if (files.length === 0) return;
+    const seq = ++selectionSeqRef.current;
     clearSaid();
     setFileError(undefined);
-    try {
-      const contents = await readFileText(file);
-      setFormatHint(formatHintFromFileName(file.name));
-      setRawText(contents);
-      setOverrides({});
-      setSourceLabel((current) => (current.trim() === '' ? cleanSingleLine(file.name, MAX_SOURCE_LABEL_CHARS) : current));
-    } catch {
-      setFileError(S.import.fileUnreadable);
+
+    if (files.length === 1) {
+      const file = files[0];
+      try {
+        const contents = await readFileText(file);
+        if (seq !== selectionSeqRef.current) return;
+        const hint = formatHintFromFileName(file.name);
+        const parsedFile =
+          contents.trim() === '' ? null : parseTranscriptSource(contents, hint ? { formatHint: hint } : undefined);
+        const suggestedLabel = cleanSingleLine(
+          parsedFile?.ok && parsedFile.sourceLabel ? parsedFile.sourceLabel : file.name,
+          MAX_SOURCE_LABEL_CHARS,
+        );
+        batchKeyMapRef.current.clear();
+        setBatchFiles([]);
+        setFormatHint(hint);
+        setRawText(contents);
+        setOverrides({});
+        setSourceLabel((current) => {
+          if (!sourceLabelEditedRef.current || current.trim() === '') {
+            sourceLabelEditedRef.current = false;
+            return suggestedLabel;
+          }
+          return current;
+        });
+      } catch {
+        if (seq !== selectionSeqRef.current) return;
+        batchKeyMapRef.current.clear();
+        setBatchFiles([]);
+        setFileError(S.import.fileUnreadable);
+      }
+      return;
     }
+
+    const loaded = await Promise.all(
+      files.map(async (file): Promise<BatchFileItem> => {
+        const id = `batch-file-${++batchIdSeqRef.current}`;
+        const hint = formatHintFromFileName(file.name);
+        try {
+          const contents = await readFileText(file);
+          const parsedFile = parseTranscriptSource(contents, hint ? { formatHint: hint } : undefined);
+          const embedded = parsedFile.ok ? parsedFile.sourceLabel : null;
+          return {
+            id,
+            fileName: file.name,
+            readable: true,
+            rawText: contents,
+            formatHint: hint,
+            parsed: parsedFile,
+            sourceLabel: cleanSingleLine(embedded ?? file.name, MAX_SOURCE_LABEL_CHARS),
+            hasEmbeddedSourceLabel: embedded !== null,
+          };
+        } catch {
+          return {
+            id,
+            fileName: file.name,
+            readable: false,
+            readError: S.import.fileUnreadable,
+            formatHint: hint,
+            sourceLabel: cleanSingleLine(file.name, MAX_SOURCE_LABEL_CHARS),
+            hasEmbeddedSourceLabel: false,
+          };
+        }
+      }),
+    );
+
+    if (seq !== selectionSeqRef.current) return;
+    batchKeyMapRef.current.clear();
+    importKeyRef.current = null;
+    setRawText('');
+    setFormatHint(undefined);
+    setFileError(undefined);
+    setConductedDate('');
+    setOverrides({});
+    setBatchFiles(loaded);
+  };
+
+  const removeBatchFile = (id: string) => {
+    const index = batchFiles.findIndex((item) => item.id === id);
+    if (index === -1) return;
+    clearSaid();
+    batchKeyMapRef.current.delete(id);
+    const remaining = batchFiles.filter((item) => item.id !== id);
+
+    if (remaining.length >= 2) {
+      const nextTarget = remaining[Math.min(index, remaining.length - 1)];
+      focusNext({ kind: 'remove', id: nextTarget.id });
+      setBatchFiles(remaining);
+      return;
+    }
+
+    focusNext({ kind: 'file' });
+    if (internalFileInputRef.current) internalFileInputRef.current.value = '';
+    setBatchFiles([]);
+    sourceLabelEditedRef.current = false;
+
+    if (remaining.length === 1) {
+      const [only] = remaining;
+      importKeyRef.current = batchKeyMapRef.current.get(only.id) ?? null;
+      batchKeyMapRef.current.delete(only.id);
+      setFormatHint(only.formatHint);
+      setRawText(only.readable ? only.rawText : '');
+      setFileError(only.readable ? undefined : only.readError);
+      setSourceLabel(only.sourceLabel);
+    } else {
+      importKeyRef.current = null;
+      setFormatHint(undefined);
+      setRawText('');
+      setFileError(undefined);
+      setSourceLabel('');
+    }
+  };
+
+  const clearBatch = () => {
+    clearSaid();
+    batchKeyMapRef.current.clear();
+    importKeyRef.current = null;
+    if (internalFileInputRef.current) internalFileInputRef.current.value = '';
+    focusNext({ kind: 'textarea' });
+    setBatchFiles([]);
+    setRawText('');
+    setFormatHint(undefined);
+    setFileError(undefined);
+    setOverrides({});
+    sourceLabelEditedRef.current = false;
+    setSourceLabel('');
   };
 
   const onTextChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
@@ -257,12 +462,13 @@ export function ImportInterview({
     setOverrides((current) => ({ ...current, [speaker]: role }));
   };
 
-  const parseError = parsed && !parsed.ok ? parsed.error : undefined;
-  const mappingError = mapped && !mapped.ok ? mapped.error : undefined;
-  const ready = Boolean(parsed?.ok && mapped?.ok && conducted.ok && !busy);
+  const parseError = !batchMode && parsed && !parsed.ok ? parsed.error : undefined;
+  const mappingError = !batchMode && mapped && !mapped.ok ? mapped.error : undefined;
+  const canSubmit = batchMode
+    ? batchEvaluations.length > 0 && batchEvaluations.every((entry) => entry.error === undefined && entry.mapped?.ok)
+    : Boolean(parsed?.ok && mapped?.ok && conducted.ok);
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const submitSingle = async () => {
     if (busy || !parsed?.ok || !mapped?.ok || !conducted.ok) return;
 
     const cleanedSource = cleanSingleLine(sourceLabel, MAX_SOURCE_LABEL_CHARS);
@@ -325,6 +531,128 @@ export function ImportInterview({
     say({ words: S.import.reply[reply.status], failed: true });
   };
 
+  const submitBatch = async () => {
+    if (busy || !batchMode) return;
+
+    const readyItems: Array<{
+      item: BatchFileItem;
+      turns: ImportInterviewTurnInput[];
+      normalizedSource: string | null;
+      idempotencyKey: string;
+    }> = [];
+
+    for (const entry of batchEvaluations) {
+      if (entry.error || !entry.mapped?.ok) return;
+      const normalizedSource = entry.item.sourceLabel.length > 0 ? entry.item.sourceLabel : null;
+      const signature = JSON.stringify({
+        language,
+        conductedAt: null,
+        sourceLabel: normalizedSource,
+        turns: entry.mapped.turns,
+      });
+      const cached = batchKeyMapRef.current.get(entry.item.id);
+      const idempotencyKey =
+        cached && cached.signature === signature ? cached.key : crypto.randomUUID();
+      if (!cached || cached.signature !== signature) {
+        batchKeyMapRef.current.set(entry.item.id, { signature, key: idempotencyKey });
+      }
+      readyItems.push({
+        item: entry.item,
+        turns: entry.mapped.turns,
+        normalizedSource,
+        idempotencyKey,
+      });
+    }
+
+    if (readyItems.length === 0) return;
+
+    setBusy(true);
+    clearSaid();
+
+    const committed: ImportCompleted[] = [];
+    const committedIds = new Set<string>();
+    let readingLimited: { retryAfterSeconds: number } | null = null;
+
+    for (let index = 0; index < readyItems.length; index += 1) {
+      const current = readyItems[index];
+      setBatchProgress({ current: index + 1, total: readyItems.length });
+
+      const reply = await port.importInterview({
+        studyId,
+        idempotencyKey: current.idempotencyKey,
+        language,
+        turns: current.turns,
+        conductedAt: null,
+        sourceLabel: current.normalizedSource,
+      });
+
+      if (reply.status === 'imported') {
+        batchKeyMapRef.current.delete(current.item.id);
+        let readingOutcome: ImportCompleted['reading'] = 'none';
+        if (afterImport === 'reading') {
+          if (readingLimited !== null) {
+            readingOutcome = { status: 'limited', retryAfterSeconds: readingLimited.retryAfterSeconds };
+          } else {
+            const readingReply = await port.requestReading({
+              interviewId: reply.interview.id,
+              expectedGeneration: 0,
+              idempotencyKey: crypto.randomUUID(),
+            });
+            if (readingReply.status === 'accepted' || readingReply.status === 'existing') {
+              readingOutcome = 'requested';
+            } else if (readingReply.status === 'limited') {
+              readingLimited = { retryAfterSeconds: readingReply.retryAfterSeconds };
+              readingOutcome = { status: 'limited', retryAfterSeconds: readingReply.retryAfterSeconds };
+            } else {
+              readingOutcome = 'failed';
+            }
+          }
+        }
+        committed.push({ interview: reply.interview, reading: readingOutcome });
+        committedIds.add(current.item.id);
+        continue;
+      }
+
+      if (reply.status !== 'ambiguous' && reply.status !== 'unavailable') {
+        batchKeyMapRef.current.delete(current.item.id);
+      }
+      if (committed.length > 0) {
+        onPartialImported?.(committed);
+        setBatchFiles((existing) => existing.filter((entry) => !committedIds.has(entry.id)));
+      }
+      if (reply.status === 'ambiguous') {
+        onAmbiguous?.();
+      }
+      setBusy(false);
+      setBatchProgress(null);
+      say({
+        words: S.import.batchStopped(committed.length, current.item.fileName, S.import.batchReason[reply.status]),
+        failed: true,
+      });
+      return;
+    }
+
+    setBusy(false);
+    setBatchProgress(null);
+    onImported(committed);
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (batchMode) {
+      await submitBatch();
+    } else {
+      await submitSingle();
+    }
+  };
+
+  const submitLabel = batchMode ? S.import.submitBatch(batchFiles.length) : S.import.submit;
+  const pendingLabel = busy
+    ? batchProgress
+      ? S.import.submittingBatch(batchProgress.current, batchProgress.total)
+      : S.import.submitting
+    : false;
+
   return (
     <Section id="import-transcript" title={S.import.title} intro={S.import.intro} className="mb-8 max-w-measure">
       <form
@@ -333,38 +661,98 @@ export function ImportInterview({
       >
         <Field label={S.import.file} hint={S.import.fileHint} error={fileError}>
           <input
-            ref={fileInputRef}
+            ref={assignFileInputRef}
             type="file"
-            accept=".vtt,.srt,.md,.txt,.json,.jsonl,text/vtt,text/plain,text/markdown,application/json"
+            multiple
+            disabled={busy}
+            accept=".vtt,.srt,.md,.markdown,.txt,.json,.jsonl,text/vtt,text/plain,text/markdown,application/json"
             onChange={(event) => void onFileChange(event)}
           />
         </Field>
 
-        <Field label={S.import.text} hint={S.import.textHint} error={parseError}>
-          <textarea
-            rows={7}
-            value={rawText}
-            placeholder={S.import.textPlaceholder}
-            onChange={onTextChange}
-          />
-        </Field>
+        {batchMode ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <Label>{S.import.selectedFiles}</Label>
+                <Facts items={[S.import.filesCount(batchFiles.length)]} />
+              </div>
+              <Button type="button" variant="text" disabled={busy} onClick={clearBatch}>
+                {S.import.usePastedText}
+              </Button>
+            </div>
+            <ul aria-label={S.import.selectedFiles} className="space-y-4">
+              {batchEvaluations.map((entry) => (
+                <li key={entry.item.id} className="space-y-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+                    <span className="font-sans text-body font-bold text-ink-900">{entry.item.fileName}</span>
+                    <Button
+                      ref={(node) => {
+                        if (node) removeButtonRefs.current.set(entry.item.id, node);
+                        else removeButtonRefs.current.delete(entry.item.id);
+                      }}
+                      type="button"
+                      variant="text"
+                      disabled={busy}
+                      aria-label={S.import.removeFileLabel(entry.item.fileName)}
+                      onClick={() => removeBatchFile(entry.item.id)}
+                    >
+                      {S.import.removeFile}
+                    </Button>
+                  </div>
+                  {entry.error ? (
+                    <p className="font-sans text-meta font-bold text-error">
+                      {entry.error}
+                    </p>
+                  ) : entry.mapped?.ok ? (
+                    <Facts
+                      items={[
+                        S.import.summary(entry.mapped.turns.length, entry.mapped.participantTurns),
+                        entry.item.hasEmbeddedSourceLabel && entry.item.sourceLabel !== entry.item.fileName
+                          ? entry.item.sourceLabel
+                          : null,
+                      ]}
+                    />
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <Field label={S.import.text} hint={S.import.textHint} error={parseError}>
+            <textarea
+              ref={textareaRef}
+              rows={7}
+              value={rawText}
+              placeholder={S.import.textPlaceholder}
+              onChange={onTextChange}
+            />
+          </Field>
+        )}
 
-        {parsed?.ok ? (
+        {activeSpeakers.length > 0 ? (
           <div className="space-y-3">
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <Label>{S.import.speakersHeading}</Label>
-              {mapped?.ok ? (
+              {!batchMode && mapped?.ok ? (
                 <Facts items={[S.import.summary(mapped.turns.length, mapped.participantTurns)]} />
               ) : null}
             </div>
             <ul aria-label={S.import.speakersHeading} className="space-y-4">
-              {parsed.speakers.map((speaker) => {
+              {activeSpeakers.map((speaker) => {
                 const stat = speakerStats.get(speaker);
                 return (
                   <li key={speaker} className="space-y-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
                       <span className="font-sans text-body font-bold text-ink-900">{speaker}</span>
-                      {stat ? <Facts items={[S.import.turns(stat.count)]} /> : null}
+                      {stat ? (
+                        <Facts
+                          items={[
+                            S.import.turns(stat.count),
+                            stat.fileCount > 1 ? S.import.filesCount(stat.fileCount) : null,
+                          ]}
+                        />
+                      ) : null}
                     </div>
                     {stat?.sample ? (
                       <Verbatim size="prose" className="text-ink-700">
@@ -406,33 +794,38 @@ export function ImportInterview({
           </select>
         </Field>
 
-        <Field label={S.import.sourceLabel} hint={S.import.sourceHint}>
-          <input
-            type="text"
-            value={sourceLabel}
-            maxLength={MAX_SOURCE_LABEL_CHARS}
-            autoComplete="off"
-            onChange={(event) => {
-              clearSaid();
-              setSourceLabel(event.target.value);
-            }}
-          />
-        </Field>
+        {!batchMode ? (
+          <>
+            <Field label={S.import.sourceLabel} hint={S.import.sourceHint}>
+              <input
+                type="text"
+                value={sourceLabel}
+                maxLength={MAX_SOURCE_LABEL_CHARS}
+                autoComplete="off"
+                onChange={(event) => {
+                  clearSaid();
+                  sourceLabelEditedRef.current = event.target.value.trim() !== '';
+                  setSourceLabel(event.target.value);
+                }}
+              />
+            </Field>
 
-        <Field
-          label={S.import.conductedAt}
-          hint={S.import.conductedHint}
-          error={conducted.ok ? undefined : conducted.error}
-        >
-          <input
-            type="date"
-            value={conductedDate}
-            onChange={(event) => {
-              clearSaid();
-              setConductedDate(event.target.value);
-            }}
-          />
-        </Field>
+            <Field
+              label={S.import.conductedAt}
+              hint={S.import.conductedHint}
+              error={conducted.ok ? undefined : conducted.error}
+            >
+              <input
+                type="date"
+                value={conductedDate}
+                onChange={(event) => {
+                  clearSaid();
+                  setConductedDate(event.target.value);
+                }}
+              />
+            </Field>
+          </>
+        ) : null}
 
         <Choice
           legend={S.import.afterImport}
@@ -454,10 +847,10 @@ export function ImportInterview({
           <Button
             type="submit"
             variant="primary"
-            disabled={!ready}
-            pending={busy && S.import.submitting}
+            disabled={!canSubmit}
+            pending={pendingLabel}
           >
-            {S.import.submit}
+            {submitLabel}
           </Button>
           <Button type="button" disabled={busy} onClick={onCancel}>
             {S.import.cancel}
