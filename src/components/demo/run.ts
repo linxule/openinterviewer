@@ -1,4 +1,11 @@
-import type { DemoEnding, DemoInterview, DemoTurn, GuideSource } from './records';
+import {
+  DEFAULT_READING_META,
+  type DemoContrastingReading,
+  type DemoEnding,
+  type DemoInterview,
+  type DemoTurn,
+  type GuideSource,
+} from './records';
 import { QUESTION_COUNT, type DemoChoice, type DemoScript } from './script';
 import type { DemoLanguage, DemoProtocol } from './study';
 
@@ -86,6 +93,7 @@ export function keepRun(script: DemoScript, run: DemoRun, ending: DemoEnding): D
     number,
     participant: name,
     reference,
+    source: 'live',
     language: run.language,
     ending,
     path: run.path ?? undefined,
@@ -117,7 +125,29 @@ export function keepRun(script: DemoScript, run: DemoRun, ending: DemoEnding): D
       hypothesis: complete ? branch.hypothesis : undefined,
       nuance: complete ? branch.nuance : undefined,
     },
+    readingMeta: DEFAULT_READING_META,
   };
+}
+
+/**
+ * The scripted contrasting reading available for an interview, or undefined when none applies
+ * (for example before a primary reading exists, or on a visitor interview that ended early or used own words).
+ */
+export function contrastingReadingFor(
+  script: DemoScript,
+  interview: DemoInterview,
+): DemoContrastingReading | undefined {
+  if (!interview.reading) return undefined;
+  if (interview.number === script.participant.number) {
+    if (interview.ending !== 'concluded' || !interview.path || inOwnWords(script, interview)) {
+      return undefined;
+    }
+    return script.branches[interview.path]?.contrastingReading;
+  }
+  if (interview.source === 'imported' && interview.number === script.sampleImport.number) {
+    return script.sampleImport.contrastingReading;
+  }
+  return script.seededContrastingReadings[interview.number];
 }
 
 /** The visitor's interview completed with the script's sample answers, for a researcher who skips the participant side. */

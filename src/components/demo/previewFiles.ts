@@ -2,20 +2,25 @@ import { ENDING_WORDS } from '@/components/ui/words';
 import { analysisCsvRow } from '@/lib/export/analysisFiles';
 import { escapeMarkdownInline, quoteBlock } from '@/lib/export/transcriptsMarkdown';
 import { LANGUAGE_ENGLISH_NAMES, LANGUAGE_TAGS } from '@/lib/i18n/languages';
-import { keptPassages, type DemoStudy } from './records';
+import { DEFAULT_READING_META, keptPassages, type DemoStudy } from './records';
 import type { DemoScript } from './script';
-import { CONSENT_LABELS } from './study';
+import { CONSENT_LABELS, type DemoModelSetting } from './study';
 
 export const DEMO_FILES = [
   'transcripts.md',
   'interview-protocol.md',
   'analysis-protocol.md',
   'interviews.csv',
+  'readings.csv',
   'passages.csv',
   'study.json',
   'consent-en.md',
 ] as const;
 export type DemoFile = (typeof DEMO_FILES)[number];
+
+function formatAnalysisModel({ provider, name, reasoning }: DemoModelSetting): string {
+  return `${provider}:${name} (${reasoning} reasoning)`;
+}
 
 export function previewFile(file: DemoFile, { id, researcher, branches }: DemoScript, { protocol, version, collecting, interviews }: DemoStudy): string {
   switch (file) {
@@ -77,7 +82,6 @@ export function previewFile(file: DemoFile, { id, researcher, branches }: DemoSc
           : activeCodes
               .map((label) => `- **${escapeMarkdownInline(label)}** (added by ${escapeMarkdownInline(researcher)})`)
               .join('\n');
-      const analysisModel = `${protocol.models.readingAndComparison.provider}:${protocol.models.readingAndComparison.name}`;
       return [
         `# ${escapeMarkdownInline(protocol.name)} — analysis protocol`,
         [
@@ -94,9 +98,9 @@ export function previewFile(file: DemoFile, { id, researcher, branches }: DemoSc
         ].join('\n'),
         '## Analysis models',
         [
-          `- Reading model: ${analysisModel} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
-          `- Comparison model: ${analysisModel} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
-          `- Explore model: ${analysisModel} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
+          `- Reading model: ${formatAnalysisModel(protocol.models.reading)}`,
+          `- Comparison model: ${formatAnalysisModel(protocol.models.crossCase)}`,
+          `- Explore model: ${formatAnalysisModel(protocol.models.explore)}`,
         ].join('\n'),
         '## Codebook',
         codes,
@@ -107,6 +111,48 @@ export function previewFile(file: DemoFile, { id, researcher, branches }: DemoSc
         + interviews.map(({ number, participant, reference, ending, language, path, turns }) => analysisCsvRow([
           number, participant, reference, ENDING_WORDS[ending], language, path && branches[path].label, turns.length,
         ])).join('');
+    case 'readings.csv':
+      return analysisCsvRow([
+        'interview',
+        'reference',
+        'source',
+        'requested_provider',
+        'requested_model',
+        'requested_effort',
+        'theme',
+        'evidence_turn',
+      ])
+        + interviews.flatMap((interview) => {
+          const source = interview.source ?? 'live';
+          const rows: string[] = [];
+          if (interview.reading) {
+            const meta = interview.readingMeta ?? DEFAULT_READING_META;
+            rows.push(analysisCsvRow([
+              interview.number,
+              interview.reference,
+              source,
+              meta.provider,
+              meta.model,
+              meta.effort,
+              interview.reading.theme,
+              interview.reading.evidenceTurn,
+            ]));
+          }
+          if (interview.contrastingReading) {
+            const contrast = interview.contrastingReading;
+            rows.push(analysisCsvRow([
+              interview.number,
+              interview.reference,
+              source,
+              contrast.provider,
+              contrast.model,
+              contrast.effort,
+              contrast.theme,
+              contrast.evidenceTurn,
+            ]));
+          }
+          return rows;
+        }).join('');
     case 'passages.csv':
       return analysisCsvRow(['interview', 'reference', 'turn', 'code', 'marked_by', 'source', 'text', 'memo'])
         + interviews.flatMap((interview) => keptPassages(interview).map((passage) => analysisCsvRow([

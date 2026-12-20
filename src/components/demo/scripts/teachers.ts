@@ -2,9 +2,22 @@
 // generative AI in their lessons. Noor and every record here are fictional; no
 // model wrote any of it.
 
-import { seededInterview, type DemoInterview } from '../records';
-import type { DemoBranch, DemoChoice, DemoFinding, DemoScript } from '../script';
+import { seededInterview, type DemoContrastingReading, type DemoInterview } from '../records';
+import type {
+  DemoBranch,
+  DemoChoice,
+  DemoFinding,
+  DemoSampleImport,
+  DemoScript,
+  DemoTranscriptQuestion,
+} from '../script';
 import { DEMO_MODELS, LANGUAGES, type DemoProtocol } from '../study';
+
+const CONTRASTING_MODEL = {
+  provider: 'claude',
+  model: 'claude-sonnet-5-5',
+  effort: 'high',
+} as const;
 
 const GUIDE = [
   'Think of the first time you used a generative AI tool for a lesson. What were you trying to do?',
@@ -117,6 +130,18 @@ const BRANCHES = {
       'The tool came in as a private planning aid, and the teacher’s checking is what made its output usable in class.',
     hypothesis: 'Do teachers who start with planning keep the tool on their own side of the desk?',
     nuance: 'The time saved came back as checking, yet the teacher still uses the tool.',
+    contrastingReading: {
+      ...CONTRASTING_MODEL,
+      evidenceTurn: 6,
+      theme: 'Drafting aid kept behind the teacher’s review',
+      summary:
+        'Noor keeps generative AI as a drafting aid and requires every output to pass through their own review before anything reaches students.',
+      interpretation:
+        'Rather than stopping use after finding errors, Noor defines a boundary around where generated drafts stop.',
+      markedTurn: 4,
+      markedCode: 'Verification labor',
+      markedReason: 'Checking and fixing errors in the generated warm-ups took most of the planning time saved.',
+    },
   },
   students: {
     label: 'Student use first',
@@ -142,6 +167,18 @@ const BRANCHES = {
       'The response was teaching rather than punishment: the teacher made the student’s process something to talk about.',
     hypothesis: 'Does looking at how work is made change how students use the tool, or only whether they say so?',
     nuance: 'The teacher’s first move was to ask, not to accuse.',
+    contrastingReading: {
+      ...CONTRASTING_MODEL,
+      evidenceTurn: 2,
+      theme: 'Testing the tool from a student’s perspective',
+      summary:
+        'Noor first tried generative AI to see what a student had encountered, then shifted class work so the steps behind an assignment stay visible.',
+      interpretation:
+        'Trying the tool directly shaped how Noor redesigned classroom work rather than treating the essay only as a rule violation.',
+      markedTurn: 6,
+      markedCode: 'Making the process visible',
+      markedReason: 'The teacher reshaped classroom work so drafting steps are shown alongside the finished piece.',
+    },
   },
   department: {
     label: 'Department push',
@@ -167,6 +204,18 @@ const BRANCHES = {
       'The worksheets the shared prompt produced did not know the students, so differentiation still rested on the teacher.',
     hypothesis: 'When use is encouraged from above, do teachers keep the tool for tasks they would have chosen anyway?',
     nuance: 'The teacher still uses the tool. What changed is who decides.',
+    contrastingReading: {
+      ...CONTRASTING_MODEL,
+      evidenceTurn: 6,
+      theme: 'Adapting a shared prompt on the teacher’s terms',
+      summary:
+        'Noor tested a prompt shared by the department, reworked the generated worksheets for the class, and keeps the choice of when to use the tool.',
+      interpretation:
+        'Use moved from a shared department prompt to task-by-task discretion grounded in the teacher’s knowledge of the class.',
+      markedTurn: 4,
+      markedCode: 'Differentiation judgment',
+      markedReason: 'The teacher judged that the generated worksheets mismatched the class and reworked them before class.',
+    },
   },
 } satisfies Record<string, DemoBranch>;
 
@@ -266,6 +315,97 @@ const INTERVIEWS = [
   }),
 ] as const;
 
+const SEEDED_CONTRASTING_READINGS: Readonly<Record<number, DemoContrastingReading>> = {
+  1: {
+    ...CONTRASTING_MODEL,
+    evidenceTurn: 6,
+    theme: 'Drafting speed paired with personal sign-off',
+    summary:
+      'The math teacher uses generative AI to draft multi-level worked examples quickly while withholding every example until checked by hand.',
+    interpretation:
+      'A single slip in a worked example would teach the wrong method, so personal verification remains the gate before students see anything.',
+    markedTurn: 6,
+    markedCode: 'Teacher as gatekeeper',
+    markedReason: 'The teacher permits generated drafts only after working through each example personally.',
+  },
+  2: {
+    ...CONTRASTING_MODEL,
+    evidenceTurn: 6,
+    theme: 'Turning source fabrication into classroom instruction',
+    summary:
+      'After encountering a fabricated historian in a senior’s paper, the history teacher added a spoken source check and chose to demonstrate citation errors in class.',
+    interpretation:
+      'The teacher separates self-directed pedagogical use from school-wide directives.',
+    markedTurn: 4,
+    markedCode: 'Making the process visible',
+    markedReason: 'Adding a spoken check on sources turns source verification into a visible part of every paper.',
+  },
+  3: {
+    ...CONTRASTING_MODEL,
+    evidenceTurn: 6,
+    theme: 'Placing the tool ahead of the catalog',
+    summary:
+      'After finding invented titles and mislabeled books in a generated list, the librarian limits the tool to brainstorming search terms before catalog research.',
+    interpretation:
+      'Keeping the catalog search separate shows students the boundary between idea generation and verified holdings.',
+    markedTurn: 4,
+    markedCode: 'Verification labor',
+    markedReason: 'Checking mixed real and invented suggestions against the catalog required reviewing every entry individually.',
+  },
+};
+
+const SAMPLE_IMPORT: DemoSampleImport = {
+  number: 5,
+  participant: 'English department chair',
+  sourceFile: 'dept-chair-interview.docx',
+  reference: 'b47c1e93',
+  exchanges: [
+    [
+      'Think of the first time generative AI came up in your department. What were you trying to decide?',
+      'Mid-semester, two teachers asked whether students could use it to outline essays, while another teacher had banned it completely. We realized students were getting conflicting rules across the same hallway.',
+    ],
+    [
+      'What happened when the department tried to write a shared policy?',
+      'Drafting one rule for every grade fell apart in the first meeting. Ninth-grade paragraph practice and twelfth-grade seminar essays needed different boundaries, so we stopped trying to ban or mandate it from the top.',
+    ],
+    [
+      'Where did your department settle on using it in teaching?',
+      'We agreed that every teacher states on the assignment sheet what is allowed and requires one in-class drafting checkpoint. Having a shared habit mattered more than a single department rule.',
+    ],
+  ],
+  suggestedPassage: {
+    source: 'model',
+    turn: 6,
+    code: 'Department norm',
+    reason: 'The chair describes a shared habit across classes rather than a top-down rule.',
+    kept: false,
+  },
+  primaryReading: {
+    evidenceTurn: 4,
+    theme: 'One hallway needed shared habits, not one rule',
+    summary:
+      'Conflicting classroom rules prompted the department to draft a policy, but differences across grade levels pushed them toward shared expectations on each assignment instead.',
+    interpretation:
+      'A blanket policy could not span ninth-grade mechanics and twelfth-grade seminars, so coordination shifted to transparent assignment norms.',
+    hypothesis:
+      'Do assignment-level expectations reduce confusion for students when different grades need different boundaries?',
+    nuance: 'The chair gave up on uniform rules without leaving teachers to coordinate alone.',
+  },
+  contrastingReading: {
+    ...CONTRASTING_MODEL,
+    evidenceTurn: 6,
+    theme: 'Assignment-level expectations replace blanket policy',
+    summary:
+      'To resolve contradictory rules across English classes, the department settled on per-assignment disclosures and an in-class drafting checkpoint.',
+    interpretation:
+      'Requiring an in-class checkpoint gives every grade a common baseline while preserving teacher discretion over each assignment.',
+    markedTurn: 4,
+    markedCode: 'Professional discretion',
+    markedReason:
+      'The department dropped a single top-down rule because different grade levels needed different classroom boundaries.',
+  },
+};
+
 /** The visitor's last answer, when it is one of the branch's own lines: a finding cites turn 6 only then. */
 function scriptedLast(path: keyof typeof BRANCHES, turns: DemoInterview['turns']): boolean {
   return BRANCHES[path].thirdChoices.some((choice) => choice.text === turns[5]?.text);
@@ -295,6 +435,79 @@ const FINDINGS: readonly DemoFinding[] = [
   },
 ];
 
+const TRANSCRIPT_QUESTIONS: readonly DemoTranscriptQuestion[] = [
+  {
+    id: 'verification-work',
+    question: 'Where did checking AI output create extra work for teachers?',
+    answer:
+      'Teachers who generated classroom materials spent time checking every item against their subject standards before handing anything to students. Errors in worked steps, invented sources, and mismatched levels meant fast drafting still required manual review.',
+    seedCitations: [
+      {
+        number: 1,
+        turn: 4,
+        note: 'Math teacher reworked all twelve worked examples by hand after three had a slip in the middle step.',
+      },
+      {
+        number: 3,
+        turn: 4,
+        note: 'School librarian checked every suggested title against the catalog after finding altered and invented books.',
+      },
+    ],
+    visitorCitation: (interview) => {
+      if (interview.turns[3]?.speaker !== 'participant') return undefined;
+      if (interview.path === 'planning') {
+        return { turn: 4, note: 'Noor checked the generated warm-ups and spent most of the saved time fixing errors.' };
+      }
+      if (interview.path === 'department') {
+        return { turn: 4, note: 'Noor reworked the generated worksheets because the levels did not fit the class.' };
+      }
+      return undefined;
+    },
+  },
+  {
+    id: 'boundaries-and-autonomy',
+    question: 'How do teachers decide where generative AI stops in their classes?',
+    answer:
+      'Across the transcripts, teachers rarely adopt an all-or-nothing ban. Instead, they keep the tool behind their own review or restrict it to an early step, and they resist rules imposed without room for subject and grade-level judgment.',
+    seedCitations: [
+      {
+        number: 1,
+        turn: 6,
+        note: 'Math teacher allows generated drafts only after working through each example personally.',
+      },
+      {
+        number: 2,
+        turn: 6,
+        note: 'History teacher chose to demonstrate invented citations in class, while rejecting top-down mandates.',
+      },
+      {
+        number: 3,
+        turn: 6,
+        note: 'School librarian limits students to finding search terms before searching the catalog themselves.',
+      },
+    ],
+    visitorCitation: (interview) => {
+      if (!interview.path || !scriptedLast(interview.path as keyof typeof BRANCHES, interview.turns)) {
+        return undefined;
+      }
+      if (interview.path === 'planning') {
+        return { turn: 6, note: 'Noor limits the tool to checked drafts and keeps it from interacting with students directly.' };
+      }
+      if (interview.path === 'students') {
+        return { turn: 6, note: 'Noor makes students’ drafting steps visible rather than judging only the final piece.' };
+      }
+      if (interview.path === 'department') {
+        return { turn: 6, note: 'Noor decides task by task when to use the tool rather than following a shared prompt.' };
+      }
+      return undefined;
+    },
+    importedCitation: {
+      turn: 6,
+      note: 'English department chair settled on assignment-level expectations and an in-class drafting checkpoint instead of a blanket rule.',
+    },
+  },
+];
+
 export const TEACHERS: DemoScript = {
   id: 'demo-study-teachers-ai',
   project: 'Teaching with generative AI',
@@ -306,7 +519,10 @@ export const TEACHERS: DemoScript = {
   branches: BRANCHES,
   closingMessage: CLOSING_MESSAGE,
   interviews: INTERVIEWS,
+  seededContrastingReadings: SEEDED_CONTRASTING_READINGS,
+  sampleImport: SAMPLE_IMPORT,
   findings: FINDINGS,
+  transcriptQuestions: TRANSCRIPT_QUESTIONS,
   link: { name: 'Staff panel', slug: 'staff-panel' },
   sample: ['planning', 'planning-checked', 'planning-drafts'],
 };

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import type { Place } from '@/components/ui';
 import type { DemoFile } from './previewFiles';
-import type { DemoInterview, DemoStudy } from './records';
-import { answerRun, keepRun, ownAnswer, sampleRun, startRun, type DemoRun } from './run';
+import { importedInterview, readingMetaFromModel, type DemoInterview, type DemoStudy } from './records';
+import { answerRun, contrastingReadingFor, keepRun, ownAnswer, sampleRun, startRun, type DemoRun } from './run';
 import { QUESTION_COUNT, type DemoChoice, type DemoScript } from './script';
 import { DEMO_SCRIPTS } from './scripts';
+import { TEACHERS } from './scripts/teachers';
 import type { DemoLanguage, DemoProtocol } from './study';
 
 export type DemoSide = 'participant' | 'researcher';
@@ -12,6 +13,7 @@ export type ParticipantView = 'choose' | 'consent' | 'interview' | 'complete' | 
 export type DemoFocus = 'heading' | 'choices' | 'kept-reading' | 'file-visitor' | 'participant-row' | 'evidence';
 export type DemoInterviewStage = 'guide' | 'interviewer' | 'consent';
 export type DemoAnalysisStage = 'focus' | 'codebook' | 'models';
+export type DemoAnalysisMode = 'compare' | 'ask';
 
 interface WorkspaceView {
   search: string;
@@ -19,6 +21,8 @@ interface WorkspaceView {
   protocolLanguage: DemoLanguage;
   interviewStage: DemoInterviewStage | null;
   analysisStage: DemoAnalysisStage | null;
+  analysisMode: DemoAnalysisMode;
+  askedQuestionId: string | null;
   memoDrafts: Record<number, string | undefined>;
 }
 
@@ -40,6 +44,8 @@ const INITIAL_WORKSPACE: WorkspaceView = {
   protocolLanguage: DEFAULT_LANGUAGE,
   interviewStage: 'guide',
   analysisStage: 'focus',
+  analysisMode: 'compare',
+  askedQuestionId: null,
   memoDrafts: {},
 };
 
@@ -116,7 +122,8 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
   function record(interview: DemoInterview) {
     setStudy((current) => ({
       ...current,
-      interviews: [...current.interviews.filter((entry) => entry.number !== visitor), interview],
+      interviews: [...current.interviews.filter((entry) => entry.number !== visitor), interview]
+        .sort((a, b) => a.number - b.number),
     }));
     setRun(null);
   }
@@ -174,6 +181,92 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
     }));
   }
 
+  function importSampleTranscript() {
+    const sample = script.sampleImport;
+    setStudy((current) => {
+      if (current.interviews.some((interview) => interview.number === sample.number)) return current;
+      return {
+        ...current,
+        interviews: [...current.interviews, importedInterview(sample)].sort((a, b) => a.number - b.number),
+      };
+    });
+  }
+
+  function readImported(current: DemoStudy, predicate: (interview: DemoInterview) => boolean): DemoStudy {
+    let changed = false;
+    const readingMeta = readingMetaFromModel(current.protocol.models.reading);
+    const interviews = current.interviews.map((interview) => {
+      if (
+        !predicate(interview)
+        || interview.source !== 'imported'
+        || interview.number !== script.sampleImport.number
+        || interview.reading
+      ) {
+        return interview;
+      }
+      changed = true;
+      return {
+        ...interview,
+        reading: script.sampleImport.primaryReading,
+        readingMeta,
+        passages: [...interview.passages, script.sampleImport.suggestedPassage],
+      };
+    });
+    return changed ? { ...current, interviews } : current;
+  }
+
+  function runInterviewReading(number: number) {
+    setStudy((current) => readImported(current, (interview) => interview.number === number));
+  }
+
+  function runUnreadReadings() {
+    setStudy((current) => readImported(current, () => true));
+  }
+
+  function runContrastingReading(number: number) {
+    setStudy((current) => {
+      const target = current.interviews.find((interview) => interview.number === number);
+      if (!target || target.contrastingReading) return current;
+      const contrasting = contrastingReadingFor(script, target);
+      if (!contrasting) return current;
+      return {
+        ...current,
+        interviews: current.interviews.map((interview) =>
+          interview.number === number ? { ...interview, contrastingReading: contrasting } : interview,
+        ),
+      };
+    });
+  }
+
+  function promoteCodeToCodebook(code: string) {
+    const trimmed = code.trim();
+    if (!trimmed) return;
+    const at = Date.now();
+    setStudy((current) => {
+      if (current.protocol.codebook.some((entry) => entry.trim() === trimmed)) return current;
+      const nextCodebook = [...current.protocol.codebook, trimmed];
+      const nextSavedCodebook = current.savedProtocol.codebook.some((entry) => entry.trim() === trimmed)
+        ? current.savedProtocol.codebook
+        : [...current.savedProtocol.codebook, trimmed];
+      return {
+        ...current,
+        protocol: { ...current.protocol, codebook: nextCodebook },
+        savedProtocol: { ...current.savedProtocol, codebook: nextSavedCodebook },
+        version: { number: current.version.number + 1, at },
+      };
+    });
+  }
+
+  function jumpToProtocolStage(stage: DemoInterviewStage) {
+    changeWorkspace('interviewStage', stage);
+    selectPlace('interview-protocol');
+  }
+
+  function jumpToAnalysisStage(stage: DemoAnalysisStage) {
+    changeWorkspace('analysisStage', stage);
+    selectPlace('analysis-protocol');
+  }
+
   function addMemo(number: number, text: string) {
     const at = Date.now();
     updateInterview(number, (interview) => ({ ...interview, memos: [...interview.memos, { text, at }] }));
@@ -211,7 +304,7 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
   }
 
   /** Everything back to how the demo opens, on the study given; a different study starts from nothing. */
-  function restart(next: DemoScript, view: ParticipantView) {
+  function restart(next: DemoScript, view: ParticipantView, nextSide: DemoSide) {
     setScript(next);
     setStudy(INITIAL_STUDIES.get(next)!);
     setLanguage(DEFAULT_LANGUAGE);
@@ -219,7 +312,9 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
     setResearcher(OVERVIEW);
     setWorkspace(INITIAL_WORKSPACE);
     setTheme('paper');
-    showParticipant(view);
+    focusNext('heading');
+    setParticipantView(view);
+    setSide(nextSide);
   }
 
   /** Files, open on the transcripts at the visitor's interview. */
@@ -249,7 +344,8 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
     startInterview,
     chooseAnswer,
     answerInOwnWords: (text: string) => chooseAnswer(ownAnswer(text)),
-    chooseStudy: (next: DemoScript) => restart(next, 'consent'),
+    chooseStudy: (next: DemoScript) => restart(next, 'consent', 'participant'),
+    openAsResearcher: () => restart(TEACHERS, 'consent', 'researcher'),
     openTranscripts,
     finishEarly,
     deleteAnswers,
@@ -258,6 +354,13 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
     replay,
     loadSample,
     toggleSuggestion,
+    importSampleTranscript,
+    runInterviewReading,
+    runUnreadReadings,
+    runContrastingReading,
+    promoteCodeToCodebook,
+    jumpToProtocolStage,
+    jumpToAnalysisStage,
     addMemo,
     draftMemo,
     changeWorkspace,
@@ -267,7 +370,7 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
     createLink,
     dismissLink,
     setTheme,
-    reset: () => restart(DEMO_SCRIPTS[0], 'choose'),
+    reset: () => restart(DEMO_SCRIPTS[0], 'choose', 'participant'),
   };
 }
 

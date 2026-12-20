@@ -1,4 +1,4 @@
-import type { DemoInterview } from './records';
+import type { DemoContrastingReading, DemoInterview, DemoPassage, DemoReading } from './records';
 import type { DemoProtocol } from './study';
 
 /** One answer the visitor can give for the participant; a first answer opens a path. */
@@ -26,6 +26,37 @@ export interface DemoBranch {
   interpretation: string;
   hypothesis: string;
   nuance: string;
+  /** A second scripted reading by another model for inter-coder comparison when all answers are scripted. */
+  contrastingReading: DemoContrastingReading;
+}
+
+/** A bundled sample transcript that the researcher can import in memory as Interview #5. */
+export interface DemoSampleImport {
+  number: number;
+  participant: string;
+  sourceFile: string;
+  reference: string;
+  exchanges: readonly [question: string, answer: string][];
+  suggestedPassage: Extract<DemoPassage, { source: 'model' }>;
+  primaryReading: DemoReading;
+  contrastingReading: DemoContrastingReading;
+}
+
+/** One cited participant turn in a pre-written whole-transcript answer. */
+export interface DemoTranscriptCitation {
+  number: number;
+  turn: number;
+  note: string;
+}
+
+/** A fixed researcher question across whole transcripts, answered with pre-written text and turn citations. */
+export interface DemoTranscriptQuestion {
+  id: string;
+  question: string;
+  answer: string;
+  seedCitations: readonly DemoTranscriptCitation[];
+  visitorCitation?: (interview: DemoInterview) => { turn: number; note: string } | undefined;
+  importedCitation?: { turn: number; note: string };
 }
 
 /** A pattern across interviews in Analysis, with the turns that support it. */
@@ -56,7 +87,11 @@ export interface DemoScript {
   branches: Readonly<Record<string, DemoBranch>>;
   closingMessage: string;
   interviews: readonly DemoInterview[];
+  /** Scripted contrasting readings for seeded interviews, keyed by interview number. */
+  seededContrastingReadings: Readonly<Record<number, DemoContrastingReading>>;
+  sampleImport: DemoSampleImport;
   findings: readonly DemoFinding[];
+  transcriptQuestions: readonly DemoTranscriptQuestion[];
   /** The study's existing participant link, and the address the demo makes new ones under. */
   link: { name: string; slug: string };
   /** The choice ids of the sample interview, one per question. */

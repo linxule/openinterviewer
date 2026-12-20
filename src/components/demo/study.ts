@@ -38,7 +38,12 @@ export interface DemoProtocol {
   thankYou: Record<DemoLanguage, string>;
   readingFocus: string;
   codebook: readonly string[];
-  models: { interview: DemoModelSetting; readingAndComparison: DemoModelSetting };
+  models: {
+    interview: DemoModelSetting;
+    reading: DemoModelSetting;
+    crossCase: DemoModelSetting;
+    explore: DemoModelSetting;
+  };
   voice: 'Off';
 }
 
@@ -54,5 +59,7 @@ const MODEL = 'gemini-4-hydrogen';
 /** Both scripted studies name the same model; nothing calls it. */
 export const DEMO_MODELS: DemoProtocol['models'] = {
   interview: { provider: PROVIDER, name: MODEL, reasoning: 'low' },
-  readingAndComparison: { provider: PROVIDER, name: MODEL, reasoning: 'medium' },
+  reading: { provider: PROVIDER, name: MODEL, reasoning: 'medium' },
+  crossCase: { provider: PROVIDER, name: MODEL, reasoning: 'medium' },
+  explore: { provider: PROVIDER, name: MODEL, reasoning: 'medium' },
 };

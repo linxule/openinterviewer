@@ -19,11 +19,15 @@ import {
   resolveSupportedEfforts,
 } from '@/lib/providers/catalogTypes';
 import { ANALYSIS_EFFORT, REASONING_EFFORT_LABELS } from '@/lib/providers/effort';
-import type { DemoProtocol } from './study';
+import type { DemoModelSetting, DemoProtocol } from './study';
 import type { DemoAnalysisStage, DemoSession } from './useDemo';
 
 // Component-memory-only: built statically from curated provider lists with zero network requests.
 const DEMO_MODEL_GROUPS = buildModelGroupsWithCatalog(null);
+
+function sameModel(a: DemoModelSetting, b: DemoModelSetting): boolean {
+  return a.provider === b.provider && a.name === b.name && a.reasoning === b.reasoning;
+}
 
 export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
   const { protocol, savedProtocol, version } = demo.study;
@@ -58,12 +62,12 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
     demo.saveVersion('analysis-protocol');
   }
 
-  const { readingAndComparison } = protocol.models;
-  const savedAnalysisModel = savedProtocol.models.readingAndComparison;
+  const { reading, crossCase, explore } = protocol.models;
+  const savedModels = savedProtocol.models;
   const supportedEfforts = resolveSupportedEfforts(
     null,
-    readingAndComparison.provider,
-    readingAndComparison.name,
+    reading.provider,
+    reading.name,
   );
   const effortOptions = buildEffortOptions(supportedEfforts);
 
@@ -78,9 +82,9 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
     protocol.codebook.length !== savedProtocol.codebook.length
     || protocol.codebook.some((code, index) => code !== savedProtocol.codebook[index]);
   const modelsDirty =
-    readingAndComparison.provider !== savedAnalysisModel.provider
-    || readingAndComparison.name !== savedAnalysisModel.name
-    || readingAndComparison.reasoning !== savedAnalysisModel.reasoning;
+    !sameModel(reading, savedModels.reading)
+    || !sameModel(crossCase, savedModels.crossCase)
+    || !sameModel(explore, savedModels.explore);
 
   return (
     <div className="font-sans">
@@ -148,8 +152,8 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
           <Facts
             items={[
               'All analysis tasks',
-              <Coordinate key="model">{readingAndComparison.name}</Coordinate>,
-              `${REASONING_EFFORT_LABELS[readingAndComparison.reasoning]} thinking`,
+              <Coordinate key="model">{reading.name}</Coordinate>,
+              `${REASONING_EFFORT_LABELS[reading.reasoning]} thinking`,
             ]}
           />
         }
@@ -159,36 +163,42 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
             idPrefix="demo-analysis-shared"
             modelLabel="Model"
             effortLabel="Thinking"
-            provider={readingAndComparison.provider}
-            model={readingAndComparison.name}
-            effort={readingAndComparison.reasoning}
+            provider={reading.provider}
+            model={reading.name}
+            effort={reading.reasoning}
             groups={DEMO_MODEL_GROUPS}
             efforts={effortOptions}
             defaultModelForProvider={(provider) => DEFAULT_MODEL_BY_PROVIDER[provider]}
             onModelChange={({ provider, model }) => {
               const nextSupported = resolveSupportedEfforts(null, provider, model);
               const nextEffort = coerceEffortForModel(
-                readingAndComparison.reasoning,
+                reading.reasoning,
                 nextSupported,
                 ANALYSIS_EFFORT,
               );
+              const nextSetting: DemoModelSetting = { provider, name: model, reasoning: nextEffort };
               change({
                 ...protocol,
                 models: {
                   ...protocol.models,
-                  readingAndComparison: { provider, name: model, reasoning: nextEffort },
+                  reading: nextSetting,
+                  crossCase: nextSetting,
+                  explore: nextSetting,
                 },
               });
             }}
-            onEffortChange={(effort) =>
+            onEffortChange={(effort) => {
+              const nextSetting: DemoModelSetting = { ...reading, reasoning: effort };
               change({
                 ...protocol,
                 models: {
                   ...protocol.models,
-                  readingAndComparison: { ...readingAndComparison, reasoning: effort },
+                  reading: nextSetting,
+                  crossCase: nextSetting,
+                  explore: nextSetting,
                 },
-              })
-            }
+              });
+            }}
           />
         </div>
       </Stage>

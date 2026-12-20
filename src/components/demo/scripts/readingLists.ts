@@ -1,9 +1,22 @@
 // The product-research study: why people save articles they rarely return to.
 // Maya and every record here are fictional; no model wrote any of it.
 
-import { seededInterview } from '../records';
-import type { DemoBranch, DemoChoice, DemoFinding, DemoScript } from '../script';
+import { seededInterview, type DemoContrastingReading, type DemoInterview } from '../records';
+import type {
+  DemoBranch,
+  DemoChoice,
+  DemoFinding,
+  DemoSampleImport,
+  DemoScript,
+  DemoTranscriptQuestion,
+} from '../script';
 import { DEMO_MODELS, LANGUAGES, type DemoProtocol } from '../study';
+
+const CONTRASTING_MODEL = {
+  provider: 'claude',
+  model: 'claude-sonnet-5-5',
+  effort: 'high',
+} as const;
 
 const GUIDE = [
   'Think about the last article you saved but did not finish. What made you save it?',
@@ -125,6 +138,18 @@ const BRANCHES = {
       'Capture a one-line statement of intended use when an article is saved, and show that line above the title on return.',
     nuance:
       'Maya is not asking for urgency or push notifications. She wants her original context restored when she chooses to read.',
+    contrastingReading: {
+      ...CONTRASTING_MODEL,
+      evidenceTurn: 6,
+      theme: 'Save-time purpose matters more than the link alone',
+      summary:
+        'Maya saved the article for a work project, lost track of why it mattered by the time she returned, and wants the original purpose preserved beside the link.',
+      interpretation:
+        'Without the question or project attached at save time, the bookmark loses the context that made it actionable.',
+      markedTurn: 6,
+      markedCode: 'Context at save',
+      markedReason: 'Maya asks for the purpose or question behind the save to stay attached to the link.',
+    },
   },
   recommendation: {
     label: 'Borrowed relevance',
@@ -166,6 +191,18 @@ const BRANCHES = {
       'Keep the recommender’s one-sentence reason attached to the link and offer a guilt-free way to set it aside.',
     nuance:
       'Maya values her colleague’s taste while resisting a reading list that turns collegiality into homework.',
+    contrastingReading: {
+      ...CONTRASTING_MODEL,
+      evidenceTurn: 6,
+      theme: 'Unexplained recommendations linger in the queue',
+      summary:
+        'Maya saved the article on a trusted colleague’s recommendation, later felt obligated to keep it despite forgetting why it fit, and wants an easier way to let it go.',
+      interpretation:
+        'The link stays in the queue not because interest remains high, but because setting it aside feels awkward.',
+      markedTurn: 4,
+      markedCode: 'Borrowed obligation',
+      markedReason: 'Without remembering why the colleague recommended it, the saved link felt like an owed read.',
+    },
   },
   curiosity: {
     label: 'Fading curiosity',
@@ -207,6 +244,18 @@ const BRANCHES = {
       'Pair casual saves with the reader’s question or let unvisited curiosity links expire without inbox-style clearing.',
     nuance:
       'Extra reminders add guilt without recovering the moment that made the headline worth saving.',
+    contrastingReading: {
+      ...CONTRASTING_MODEL,
+      evidenceTurn: 6,
+      theme: 'Low-commitment saves need a low-effort exit',
+      summary:
+        'Maya saved the piece on brief curiosity, lost sight of why it mattered in a crowded list, and prefers unopened links to fade away automatically.',
+      interpretation:
+        'When saving takes one click but clearing takes deliberate review, casual links accumulate faster than readers revisit them.',
+      markedTurn: 6,
+      markedCode: 'Quiet expiry',
+      markedReason: 'Maya wants older unopened links to fade out without manual clearing.',
+    },
   },
 } satisfies Record<string, DemoBranch>;
 
@@ -306,6 +355,102 @@ const INTERVIEWS = [
   }),
 ] as const;
 
+const SEEDED_CONTRASTING_READINGS: Readonly<Record<number, DemoContrastingReading>> = {
+  1: {
+    ...CONTRASTING_MODEL,
+    evidenceTurn: 6,
+    theme: 'Unanchored colleague links turn into homework',
+    summary:
+      'The product lead saved a design lead’s pricing article for a renewal review, spent time reconstructing its link to the meeting, and wants the specific question displayed beside the title.',
+    interpretation:
+      'Both decision context and a colleague’s expectation sit behind the same bookmark, and losing the first leaves only the second.',
+    markedTurn: 6,
+    markedCode: 'Borrowed obligation',
+    markedReason:
+      'The participant notes that a link promised to a colleague starts to feel like homework without its decision cue.',
+  },
+  2: {
+    ...CONTRASTING_MODEL,
+    evidenceTurn: 6,
+    theme: 'Course milestones mark when saved links stop belonging',
+    summary:
+      'The seminar reader mixed a cohort chat essay with assigned readings, kept it out of social expectation, and wants uncited course links to expire after essays are submitted.',
+    interpretation:
+      'Because the list persists past the end of term, old syllabi continue to read as unfinished obligations.',
+    markedTurn: 4,
+    markedCode: 'Borrowed obligation',
+    markedReason: 'Social expectation from the seminar cohort kept the essay on the list without a personal question.',
+  },
+  3: {
+    ...CONTRASTING_MODEL,
+    evidenceTurn: 6,
+    theme: 'Work references need context while casual saves need expiry',
+    summary:
+      'The staff engineer mixed on-call troubleshooting links with commute reading, had to reopen five similar articles during an incident, and wants casual links to expire after a month.',
+    interpretation:
+      'Two distinct retention lifetimes share one queue: durable incident references and short-lived commute reading.',
+    markedTurn: 6,
+    markedCode: 'Quiet expiry',
+    markedReason: 'The engineer expects non-work links to expire after a month because they never prune the list by hand.',
+  },
+};
+
+const SAMPLE_IMPORT: DemoSampleImport = {
+  number: 5,
+  participant: 'Newsletter editor',
+  sourceFile: 'newsletter-editor.docx',
+  reference: '8d2f4a19',
+  exchanges: [
+    [
+      'Tell me about an article you saved recently while putting an issue together.',
+      'I saved a long profile on independent bookstores while scanning feeds on Tuesday morning. I thought it might pair with our weekend column, so I dropped it into my reading list without tagging it.',
+    ],
+    [
+      'What happened when you went back to your list on Friday?',
+      'It sat under twenty other links from the week. I remembered saving a bookstore piece, not which angle I wanted from it, so I skipped past it and picked a shorter link I could summarize right away.',
+    ],
+    [
+      'What would help you decide whether to open a link like that under deadline?',
+      'Show the rough angle I had in mind when I clicked save. If a link is only useful for one issue and Friday passes, I want it out of Monday’s list.',
+    ],
+  ],
+  suggestedPassage: {
+    source: 'model',
+    turn: 6,
+    code: 'Intent at save time',
+    reason: 'The editor wants the intended editorial angle captured when the link is saved.',
+    kept: false,
+  },
+  primaryReading: {
+    evidenceTurn: 4,
+    theme: 'Deadlines favor links whose angle is still visible',
+    summary:
+      'An untagged profile saved early in the week lost its editorial angle by Friday, so the editor skipped it for a shorter link under deadline.',
+    interpretation:
+      'When time is tight, remembering the intended angle matters as much as the article itself.',
+    hypothesis:
+      'Would attaching a short working angle at save time keep longer pieces competitive under deadline?',
+    nuance: 'The editor also wants issue-specific links cleared once the deadline passes.',
+  },
+  contrastingReading: {
+    ...CONTRASTING_MODEL,
+    evidenceTurn: 6,
+    theme: 'Time-bound links outlive their issue',
+    summary:
+      'The newsletter editor saved a bookstore profile for a specific weekend column, passed over it on Friday without the saved angle, and wants issue-specific links cleared after deadline.',
+    interpretation:
+      'Links saved for a weekly deadline carry a natural expiration date that a persistent list ignores.',
+    markedTurn: 6,
+    markedCode: 'Quiet expiry',
+    markedReason: 'The editor wants links saved for a single issue to leave the list once Friday’s deadline passes.',
+  },
+};
+
+/** The visitor's last answer, when it is one of the branch's own lines: a finding cites turn 6 only then. */
+function scriptedLast(path: keyof typeof BRANCHES, turns: DemoInterview['turns']): boolean {
+  return BRANCHES[path].thirdChoices.some((choice) => choice.text === turns[5]?.text);
+}
+
 const FINDINGS: readonly DemoFinding[] = [
   {
     id: 'context',
@@ -326,9 +471,88 @@ const FINDINGS: readonly DemoFinding[] = [
     title: 'Readers want different links to expire at different times',
     text: 'The seminar reader would keep what they cited. The engineer would keep links that still had a reason attached.',
     seedTurns: { 2: 6, 3: 6 },
-    participantTurn: ({ path, turns }) => path === 'curiosity' && BRANCHES.curiosity.thirdChoices.some((choice) => choice.text === turns[5]?.text)
-      ? 6
-      : undefined,
+    participantTurn: ({ path, turns }) => path === 'curiosity' && scriptedLast(path, turns) ? 6 : undefined,
+  },
+];
+
+const TRANSCRIPT_QUESTIONS: readonly DemoTranscriptQuestion[] = [
+  {
+    id: 'why-reopening-fails',
+    question: 'What stops readers from opening an article they already chose to save?',
+    answer:
+      'A saved headline rarely carries the decision, question, or angle that made the article relevant in the moment. Reopening the link then requires reconstructing why it is on the list before any reading begins.',
+    seedCitations: [
+      {
+        number: 1,
+        turn: 4,
+        note: 'Product lead opened project notes to reconstruct which decision the headline belonged to, then ran out of time.',
+      },
+      {
+        number: 3,
+        turn: 4,
+        note: 'Staff engineer had to open five similar links because none named the error that prompted the bookmark.',
+      },
+    ],
+    visitorCitation: (interview) => {
+      if (interview.turns[3]?.speaker !== 'participant') return undefined;
+      if (interview.path === 'project') {
+        return {
+          turn: 4,
+          note: 'Maya could not remember why she had saved the link for the project, making opening it feel like work.',
+        };
+      }
+      if (interview.path === 'curiosity') {
+        return {
+          turn: 4,
+          note: 'Maya saw the article in a crowded list with nothing showing why it had mattered.',
+        };
+      }
+      return undefined;
+    },
+    importedCitation: {
+      turn: 4,
+      note: 'Newsletter editor skipped a saved bookstore profile under Friday deadline because the list did not preserve the editorial angle.',
+    },
+  },
+  {
+    id: 'keeping-vs-expiring',
+    question: 'Which saved links do readers want to keep, and which do they want to fade away?',
+    answer:
+      'Readers separate links tied to ongoing work or citations from links tied to a passing moment, a colleague’s suggestion, or a single deadline. They want durable work links annotated with a reason, and everything else to expire without manual cleanup.',
+    seedCitations: [
+      {
+        number: 2,
+        turn: 6,
+        note: 'Graduate seminar reader wants to keep cited articles and let uncited seminar links expire after essays are handed in.',
+      },
+      {
+        number: 3,
+        turn: 6,
+        note: 'Staff engineer wants work links kept with a reason attached while casual links disappear after a month.',
+      },
+    ],
+    visitorCitation: (interview) => {
+      if (!interview.path || !scriptedLast(interview.path as keyof typeof BRANCHES, interview.turns)) {
+        return undefined;
+      }
+      if (interview.path === 'project') {
+        return { turn: 6, note: 'Maya wants the project question or intended use kept beside the saved link.' };
+      }
+      if (interview.path === 'recommendation') {
+        return {
+          turn: 6,
+          note: 'Maya wants a clear way to read or set aside a colleague’s link without leaving it in the queue forever.',
+        };
+      }
+      if (interview.path === 'curiosity') {
+        return { turn: 6, note: 'Maya wants older unopened links to expire quietly instead of clearing them by hand.' };
+      }
+      return undefined;
+    },
+    importedCitation: {
+      turn: 6,
+      note: 'Newsletter editor wants the working angle shown at save time and single-issue links cleared once Friday’s deadline passes.',
+    },
   },
 ];
 
@@ -343,7 +567,10 @@ export const READING_LISTS: DemoScript = {
   branches: BRANCHES,
   closingMessage: CLOSING_MESSAGE,
   interviews: INTERVIEWS,
+  seededContrastingReadings: SEEDED_CONTRASTING_READINGS,
+  sampleImport: SAMPLE_IMPORT,
   findings: FINDINGS,
+  transcriptQuestions: TRANSCRIPT_QUESTIONS,
   link: { name: 'Reader panel', slug: 'reader-panel' },
   sample: ['project', 'project-context-lost', 'project-own-note'],
 };
