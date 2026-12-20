@@ -686,6 +686,233 @@ describe('human transcript import in the Interviews place', () => {
         .map((link) => link.getAttribute('href')),
     ).toEqual([`${HREF}/3`, `${HREF}/2`, `${HREF}/1`]);
   });
+
+  it('freezes effective speaker roles on partial batch stop and file removal so remaining files never flip roles or break replay keys', async () => {
+    const calls: Array<{ sourceLabel: string | null | undefined; idempotencyKey: string; roles: string[] }> = [];
+    let failSecondAmbiguouslyOnce = true;
+
+    const { study } = openList('day1', 'owner', (port) => ({
+      ...port,
+      async importInterview(input) {
+        calls.push({
+          sourceLabel: input.sourceLabel,
+          idempotencyKey: input.idempotencyKey,
+          roles: input.turns.map((turn) => `${turn.speaker}:${turn.role}`),
+        });
+        const committed = await port.importInterview(input);
+        if (input.sourceLabel === 'part-2.md' && failSecondAmbiguouslyOnce) {
+          failSecondAmbiguouslyOnce = false;
+          return { status: 'ambiguous' };
+        }
+        return committed;
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    // File 1 has Interviewer, so positional defaults assign Sam to Participant across the batch.
+    // Once File 1 commits and is removed, Sam must stay Participant (not flip to Interviewer).
+    const file1 = new File(['Interviewer: Opening?\nParticipant: Ready.'], 'part-1.md', { type: 'text/markdown' });
+    const file2 = new File(['Sam: Follow-up from Sam.\nParticipant: Second reply.'], 'part-2.md', { type: 'text/markdown' });
+    const file3 = new File(['Sam: Third note.\nParticipant: Third reply.'], 'part-3.md', { type: 'text/markdown' });
+
+    fireEvent.change(screen.getByLabelText('Transcript file'), { target: { files: [file1, file2, file3] } });
+    await screen.findByRole('list', { name: 'Selected files' });
+
+    expect(within(screen.getByRole('group', { name: 'Role for Sam' })).getByRole('radio', { name: 'Participant' })).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 3 transcripts' }));
+    expect(await screen.findByText(/Imported 1 transcript before stopping on part-2\.md:/)).toBeInTheDocument();
+
+    // Sam remains Participant after part-1.md is removed from the batch.
+    expect(within(screen.getByRole('group', { name: 'Role for Sam' })).getByRole('radio', { name: 'Participant' })).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 transcripts' }));
+    expect(await screen.findByText('Imported 2 transcripts (Interviews 2 and 3).')).toBeInTheDocument();
+
+    expect(calls.map((call) => call.sourceLabel)).toEqual(['part-1.md', 'part-2.md', 'part-2.md', 'part-3.md']);
+    expect(calls[1].idempotencyKey).toBe(calls[2].idempotencyKey);
+    expect(calls[1].roles).toEqual(['Sam:participant', 'Participant:participant']);
+    expect(calls[2].roles).toEqual(['Sam:participant', 'Participant:participant']);
+    expect(study.interviews).toHaveLength(3);
+
+    // Manually removing File 1 from a 2-file batch also preserves Sam as Participant in Single Mode.
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    fireEvent.change(screen.getByLabelText('Transcript file'), { target: { files: [file1, file2] } });
+    await screen.findByRole('list', { name: 'Selected files' });
+    expect(within(screen.getByRole('group', { name: 'Role for Sam' })).getByRole('radio', { name: 'Participant' })).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove part-1.md' }));
+    expect(await screen.findByLabelText('Transcript text')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Role for Sam' })).getByRole('radio', { name: 'Participant' })).toBeChecked();
+  });
+
+  it('keeps ImportInterview mounted with retry keys when the background refresh after ambiguous fails', async () => {
+    const keys: string[] = [];
+    let listCalls = 0;
+    let failSecondAmbiguouslyOnce = true;
+
+    const { study } = openList('day1', 'owner', (port) => ({
+      ...port,
+      async listInterviews(input) {
+        listCalls += 1;
+        if (listCalls > 1) return { status: 'unavailable' };
+        return port.listInterviews(input);
+      },
+      async importInterview(input) {
+        keys.push(input.idempotencyKey);
+        const committed = await port.importInterview(input);
+        if (input.sourceLabel === 'batch-2.md' && failSecondAmbiguouslyOnce) {
+          failSecondAmbiguouslyOnce = false;
+          return { status: 'ambiguous' };
+        }
+        return committed;
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+    const f1 = new File(['Interviewer: Q1?\nParticipant: A1.'], 'batch-1.md', { type: 'text/markdown' });
+    const f2 = new File(['Interviewer: Q2?\nParticipant: A2.'], 'batch-2.md', { type: 'text/markdown' });
+    fireEvent.change(screen.getByLabelText('Transcript file'), { target: { files: [f1, f2] } });
+    await screen.findByRole('list', { name: 'Selected files' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 transcripts' }));
+    expect(await screen.findByText(/Imported 1 transcript before stopping on batch-2\.md:/)).toBeInTheDocument();
+
+    // Even though background listInterviews returned unavailable, ImportInterview stayed mounted with batch-2.md.
+    expect(screen.getByRole('heading', { name: 'Import a transcript' })).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Selected files' })).getByText('batch-2.md')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    expect(await screen.findByText(/Imported Interview 2\./)).toBeInTheDocument();
+    expect(keys).toHaveLength(3);
+    expect(keys[1]).toBe(keys[2]);
+    expect(study.interviews).toHaveLength(2);
+  });
+
+  it('surfaces reading rate limits and failures for committed files when a batch stops partway through', async () => {
+    let importCount = 0;
+
+    openList('day1', 'owner', (port) => ({
+      ...port,
+      async importInterview(input) {
+        importCount += 1;
+        if (importCount === 2) return { status: 'unavailable' };
+        return port.importInterview(input);
+      },
+      async requestReading() {
+        return { status: 'limited', retryAfterSeconds: 180 };
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+    const f1 = new File(['Interviewer: Q1?\nParticipant: A1.'], 'read-1.md', { type: 'text/markdown' });
+    const f2 = new File(['Interviewer: Q2?\nParticipant: A2.'], 'read-2.md', { type: 'text/markdown' });
+    fireEvent.change(screen.getByLabelText('Transcript file'), { target: { files: [f1, f2] } });
+    await screen.findByRole('list', { name: 'Selected files' });
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Get a reading after importing' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import 2 transcripts' }));
+
+    const outcome = await screen.findByText(/Imported 1 transcript before stopping on read-2\.md:/);
+    expect(outcome).toHaveTextContent(
+      'The installation’s limit on AI requests is reached, so no reading was started — try again on its page in 3 minutes.',
+    );
+  });
+
+  it('disables submit while replacement files are loading and ignores stale in-flight reads after clearing', async () => {
+    openList('day1', 'editor');
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const initial1 = new File(['Interviewer: Initial 1?\nParticipant: Answer 1.'], 'init-1.md', { type: 'text/markdown' });
+    const initial2 = new File(['Interviewer: Initial 2?\nParticipant: Answer 2.'], 'init-2.md', { type: 'text/markdown' });
+    const fileInput = screen.getByLabelText('Transcript file');
+    fireEvent.change(fileInput, { target: { files: [initial1, initial2] } });
+    await screen.findByRole('list', { name: 'Selected files' });
+    expect(screen.getByRole('button', { name: 'Import 2 transcripts' })).toBeEnabled();
+
+    let resolveSlowRead!: (buf: ArrayBuffer) => void;
+    const slowFile = new File(['Interviewer: Slow?\nParticipant: Late.'], 'slow.md', { type: 'text/markdown' });
+    Object.defineProperty(slowFile, 'arrayBuffer', {
+      value: () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          resolveSlowRead = resolve;
+        }),
+    });
+
+    fireEvent.change(fileInput, { target: { files: [slowFile] } });
+    // Submit is disabled immediately while the new selection is reading.
+    expect(screen.getByRole('button', { name: 'Import 2 transcripts' })).toBeDisabled();
+
+    // Clearing the batch cancels the stale in-flight read.
+    fireEvent.click(screen.getByRole('button', { name: 'Use pasted text instead' }));
+    expect(screen.getByLabelText('Transcript text')).toHaveValue('');
+
+    resolveSlowRead(new TextEncoder().encode('Interviewer: Slow?\nParticipant: Late.').buffer);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(screen.getByLabelText('Transcript text')).toHaveValue('');
+  });
+
+  it('rejects malformed UTF-8 files without inserting replacement characters', async () => {
+    openList('day1', 'editor');
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const invalidUtf8 = new File([new Uint8Array([0xff, 0xfe, 0x80])], 'binary.txt', { type: 'text/plain' });
+    const fileInput = screen.getByLabelText('Transcript file');
+
+    // Single mode rejects invalid UTF-8 cleanly.
+    fireEvent.change(fileInput, { target: { files: [invalidUtf8] } });
+    expect(await screen.findByText('This file could not be read as text.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Transcript text')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Import transcript' })).toBeDisabled();
+
+    // Batch mode flags the invalid UTF-8 file row and blocks batch submission.
+    const valid = new File(['Interviewer: Hi?\nParticipant: Hello.'], 'good.md', { type: 'text/markdown' });
+    fireEvent.change(fileInput, { target: { files: [valid, invalidUtf8] } });
+    const filesList = await screen.findByRole('list', { name: 'Selected files' });
+    expect(within(filesList).getByText('This file could not be read as text.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Import 2 transcripts' })).toBeDisabled();
+  });
+
+  it('maps __proto__ speakers safely and truncates emoji source labels without creating lone surrogates', async () => {
+    const sent: Array<Parameters<InterviewsPort['importInterview']>[0]> = [];
+    openList('day1', 'editor', (port) => ({
+      ...port,
+      async importInterview(input) {
+        sent.push(input);
+        return port.importInterview(input);
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const emojiFileName = `${'a'.repeat(499)}🧪.json`;
+    const json = JSON.stringify({
+      turns: [
+        { speaker: '__proto__', text: 'How did the switch go?' },
+        { speaker: 'Participant', text: 'Smoothly after the first hour.' },
+      ],
+    });
+    fireEvent.change(screen.getByLabelText('Transcript file'), {
+      target: { files: [new File([json], emojiFileName, { type: 'application/json' })] },
+    });
+
+    await screen.findByRole('list', { name: 'Speakers found' });
+    const sourceInput = screen.getByLabelText('Source note') as HTMLInputElement;
+    expect(sourceInput.value).toHaveLength(499);
+    expect(sourceInput.value).not.toMatch(/[\uD800-\uDFFF]/);
+
+    const protoGroup = screen.getByRole('group', { name: 'Role for __proto__' });
+    fireEvent.click(within(protoGroup).getByRole('radio', { name: 'Interviewer' }));
+    expect(within(protoGroup).getByRole('radio', { name: 'Interviewer' })).toBeChecked();
+    expect(({} as Record<string, unknown>).interviewer).toBeUndefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    await screen.findByText(/Imported Interview 1\./);
+    expect(sent[0].sourceLabel).toHaveLength(499);
+    expect(sent[0].sourceLabel).not.toMatch(/[\uD800-\uDFFF]/);
+    expect(sent[0].turns[0]).toEqual({ role: 'interviewer', speaker: '__proto__', text: 'How did the switch go?' });
+  });
 });
 
 describe('InterviewFacts and InterviewPage on imported transcripts', () => {

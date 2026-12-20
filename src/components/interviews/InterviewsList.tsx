@@ -82,11 +82,13 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
     ref: importedRef,
   } = useOutcome<{ words: string; number: number | null }>();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
     const reply = await listAllInterviews(port, studyId);
-    setLoaded(reply.status === 'interviews'
-      ? { status: 'interviews', interviews: [...reply.interviews].sort((a, b) => b.number - a.number) }
-      : { status: reply.status });
+    if (reply.status === 'interviews') {
+      setLoaded({ status: 'interviews', interviews: [...reply.interviews].sort((a, b) => b.number - a.number) });
+      return;
+    }
+    setLoaded((current) => (background && current.status === 'interviews' ? current : { status: reply.status }));
   }, [port, studyId]);
 
   useEffect(() => {
@@ -220,7 +222,7 @@ export function InterviewsList({ frame, port, href, defaultLanguage = DEFAULT_IN
               fileInputRef={fileInputRef}
               onImported={handleImported}
               onPartialImported={mergeImportedInterviews}
-              onAmbiguous={() => void load()}
+              onAmbiguous={() => void load(true)}
               onCancel={closeImport}
             />
           ) : null}
