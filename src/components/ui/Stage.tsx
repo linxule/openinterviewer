@@ -1,6 +1,13 @@
 'use client'
 
-import { useCallback, useRef, type MouseEvent, type ReactNode, type Ref } from 'react'
+import {
+  useCallback,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type Ref,
+} from 'react'
 import { cn } from '@/lib/cn'
 import { Button } from './Button'
 import { useFocusNext } from './focus'
@@ -16,16 +23,22 @@ export interface StageProps {
   open: boolean
   /** Opens a settled stage in place. Omit or pass `canEdit={false}` for a reader. */
   onOpen?: () => void
-  /** Optional collapse action ("Done") in the stage header while editing in place. */
+  /** Settles an open stage in place via Escape (or `closeLabel` when `showCloseButton` is set). */
   onClose?: () => void
-  /** Label for `onClose`; defaults to `'Done'`. */
+  /** Label for `onClose` when `showCloseButton` is true; defaults to `'Done'`. */
   closeLabel?: string
+  /** Defaults to `false` so open stages rely on Escape, Continue or Save without redundant Done buttons (Law 7). */
+  showCloseButton?: boolean
   /** Optional quiet progression action at the foot of an open stage; caller pairs with `useFocusNext` onto the next stage's `headingRef`. */
   onContinue?: () => void
   /** Label for `onContinue`; defaults to `'Continue'`. */
   continueLabel?: string
   /** Crisp 1–2 line summary shown while settled (`!open`), quoting the researcher's words or `Facts`. */
   summary: ReactNode
+  /** Marks a settled stage that holds unsaved draft edits so modified work is never hidden. */
+  dirty?: boolean
+  /** Quiet meta label shown on a settled stage when `dirty`; defaults to `'Changed'`. */
+  dirtyLabel?: string
   /** Label for the settled stage's open action; defaults to `'Change'`. */
   changeLabel?: string
   /** Defaults to `true`. When `false`, edit and progression controls are absent (Law 6). */
@@ -49,7 +62,7 @@ function namedAction(verb: string, title: string): string {
  * revised, settled into a quiet summary of the researcher's own choices when
  * closed. Set apart by space and type alone — no boxes, no dividing rules, no
  * progress dots — with synchronous focus handoff between settled and open
- * states and across `Continue` or `#hash` jumps.
+ * states and across `Escape`, `Continue` or `#hash` jumps.
  */
 export function Stage({
   id,
@@ -60,9 +73,12 @@ export function Stage({
   onOpen,
   onClose,
   closeLabel = 'Done',
+  showCloseButton = false,
   onContinue,
   continueLabel = 'Continue',
   summary,
+  dirty = false,
+  dirtyLabel = 'Changed',
   changeLabel = 'Change',
   canEdit = true,
   headingRef,
@@ -146,8 +162,13 @@ export function Stage({
         >
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
             {heading}
-            {actions || interactive ? (
+            {dirty || actions || interactive ? (
               <div className="flex flex-wrap items-baseline gap-x-4">
+                {dirty ? (
+                  <span className="font-sans text-meta font-semibold text-ink-500">
+                    {dirtyLabel}
+                  </span>
+                ) : null}
                 {actions}
                 {interactive ? (
                   <Button
@@ -173,13 +194,24 @@ export function Stage({
     )
   }
 
-  const showClose = canEdit && Boolean(onClose)
+  const canClose = canEdit && Boolean(onClose)
+  const showClose = canClose && showCloseButton
   const showContinue = canEdit && Boolean(onContinue)
 
   const handleClose = () => {
-    if (!showClose || !onClose) return
-    focusNext('change')
+    if (!canClose || !onClose) return
+    if (interactive) {
+      focusNext('change')
+    }
     onClose()
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!canClose || event.key !== 'Escape' || event.defaultPrevented) return
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.nativeEvent.isComposing) return
+    event.stopPropagation()
+    handleClose()
   }
 
   return (
@@ -187,6 +219,7 @@ export function Stage({
       id={id}
       aria-labelledby={headingId}
       data-stage="open"
+      onKeyDown={canClose ? handleKeyDown : undefined}
       className={cn('scroll-mt-6 pt-10 first:pt-0', className)}
     >
       <div

@@ -35,6 +35,13 @@ export {
 } from './Choice'
 export { Section, type SectionProps, type SectionFold } from './Section'
 export { Stage, type StageProps } from './Stage'
+export {
+  ModelEffortField,
+  type EffortOptionItem,
+  type ModelEffortFieldProps,
+  type ModelOptionItem,
+  type ModelProviderGroup,
+} from './ModelEffortField'
 export { Changes, compareWords, type ChangesProps } from './Changes'
 export { SearchField, type SearchFieldProps } from './Search'
 
