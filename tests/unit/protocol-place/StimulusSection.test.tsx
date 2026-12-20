@@ -16,7 +16,7 @@ const consent = () => region('Consent page');
 const stimulusRegion = () => region('2. Prototype or stimulus');
 const versionHref = (version: number | null) => (version === null ? '/interview-protocol' : `/interview-protocol?version=${version}`);
 const openStimulus = () => fireEvent.click(screen.getByRole('button', { name: 'Change Prototype or stimulus' }));
-const closeStimulus = () => fireEvent.click(screen.getByRole('button', { name: 'Done Prototype or stimulus' }));
+const closeStimulus = () => fireEvent.keyDown(stimulusRegion(), { key: 'Escape' });
 const openConsentStage = () => fireEvent.click(screen.getByRole('button', { name: 'Change Participant consent and ending' }));
 
 function open({

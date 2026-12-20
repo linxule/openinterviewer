@@ -20,7 +20,8 @@ const preview = () => within(consentStage()).getByRole('region', { name: 'What a
 const versionHref = (version: number | null) => (version === null ? '/interview-protocol' : `/interview-protocol?version=${version}`);
 
 const openStage = (title: string) => fireEvent.click(screen.getByRole('button', { name: `Change ${title}` }));
-const closeStage = (title: string) => fireEvent.click(screen.getByRole('button', { name: `Done ${title}` }));
+const closeStage = (title: string) =>
+  fireEvent.keyDown(region(new RegExp(`^\\d+\\.\\s+${title}$`)), { key: 'Escape' });
 
 /** The place as the shell renders it, with its frame, for one person in one tab. */
 function open({ who = ANA, role = 'owner', study = sharedStudy(), drafts = tabStorage(), viewing = null, start, refresh }: {
@@ -140,7 +141,7 @@ describe('the Interview protocol place', () => {
     expect(consentStage()).toHaveAttribute('data-stage', 'open');
     expect(within(consentStage()).getByRole('heading', { level: 2, name: '4. Participant consent and ending' })).toHaveFocus();
 
-    // Continue 4 -> 5 (last stage has Done, no Continue)
+    // Continue 4 -> 5 (last stage has no Continue)
     fireEvent.click(within(consentStage()).getByRole('button', { name: 'Continue' }));
     expect(consentStage()).toHaveAttribute('data-stage', 'settled');
     expect(voiceStage()).toHaveAttribute('data-stage', 'open');

@@ -192,12 +192,12 @@ describe('Analysis protocol place', () => {
       'Origin of use, Quiet verification, Where they draw the line',
     );
 
-    // 1-click open and 1-click settle with synchronous focus handoff
+    // 1-click open and Escape settle with synchronous focus handoff
     fireEvent.click(screen.getByRole('button', { name: 'Change Codebook' }));
     expect(document.getElementById('codebook')).toHaveAttribute('data-stage', 'open');
     expect(document.activeElement?.id).toBe('codebook-heading');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Done Codebook' }));
+    fireEvent.keyDown(document.getElementById('codebook')!, { key: 'Escape' });
     expect(document.getElementById('codebook')).toHaveAttribute('data-stage', 'settled');
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Change Codebook' }));
     first.unmount();
@@ -295,7 +295,7 @@ describe('Analysis protocol place', () => {
     const modelIdInput = within(modelsStage).getByLabelText('Model identifier') as HTMLInputElement;
     fireEvent.change(modelIdInput, { target: { value: '' } });
     fireEvent.click(within(modelsStage).getByRole('button', { name: 'Done' }));
-    fireEvent.click(within(modelsStage).getByRole('button', { name: 'Done Analysis models' }));
+    fireEvent.keyDown(modelsStage, { key: 'Escape' });
     expect(modelsStage).toHaveAttribute('data-stage', 'settled');
 
     // Attempt Save -> refused Notice -> Show me reopens Stage 3 & custom picker and focuses Model identifier!
@@ -995,7 +995,7 @@ describe('Analysis protocol place', () => {
     expect(within(codebookStage).getByText(longDef)).toBeTruthy();
 
     // Settle Stage 2, click Save -> refused Notice -> Show me reopens Stage 2 and focuses the over-limit code input!
-    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Done Codebook' }));
+    fireEvent.keyDown(codebookStage, { key: 'Escape' });
     expect(codebookStage).toHaveAttribute('data-stage', 'settled');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(screen.getByText(/can’t be saved as written/)).toBeTruthy();
