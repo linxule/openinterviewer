@@ -7,6 +7,8 @@ import {
   MAX_DOCX_BYTES,
   MAX_DOCX_XML_BYTES,
   extractDocxText,
+  extractDocxTranscript,
+  hasOle2Magic,
   hasZipMagic,
   isDocxFileName,
   parseDocxTranscript,
@@ -670,5 +672,227 @@ describe('docx hostile & invalid inputs', () => {
 
     const parsed = await parseDocxTranscript(prose);
     expect(parsed).toMatchObject({ ok: false, reason: 'invalid-format' });
+  });
+
+  it('zero-pads single-digit minute fractional timestamps and normalizes >=60m fractional timestamps (#1)', async () => {
+    const docx = makeDocx(
+      wrapDoc(
+        tbl([
+          ['Time', 'Speaker', 'Transcript'],
+          ['1:05.250', 'Interviewer', 'What happened first?'],
+          ['1:12.500', 'Participant', 'The form timed out.'],
+          ['75:05.250', 'Participant', 'An hour later it recovered.'],
+        ])
+      )
+    );
+
+    const extracted = await extractDocxTranscript(docx);
+    expect(extracted.ok).toBe(true);
+    if (!extracted.ok) return;
+    expect(extracted.text).toBe(
+      '[00:01:05.250] Interviewer: What happened first?\n\n' +
+        '[00:01:12.500] Participant: The form timed out.\n\n' +
+        '[01:15:05.250] Participant: An hour later it recovered.'
+    );
+    expect(extracted.parsed).toMatchObject({
+      ok: true,
+      speakers: ['Interviewer', 'Participant'],
+      segments: [
+        { speaker: 'Interviewer', text: 'What happened first?', offsetMs: 65_250 },
+        { speaker: 'Participant', text: 'The form timed out.', offsetMs: 72_500 },
+        { speaker: 'Participant', text: 'An hour later it recovered.', offsetMs: 4_505_250 },
+      ],
+    });
+    expect(extracted.xmlByteLength).toBeGreaterThan(0);
+
+    // Confirm re-parsing the flattened text also preserves every turn boundary and offsetMs.
+    const reparsed = await parseDocxTranscript(docx);
+    expect(reparsed).toEqual(extracted.parsed);
+  });
+
+  it('handles adversarial trailing colon runs in linear time without ReDoS (#2)', async () => {
+    const colons = ':'.repeat(40_000);
+    const docx = makeDocx(
+      wrapDoc(
+        tbl([
+          [`Speaker${colons}`, 'Transcript'],
+          ['Interviewer', 'First question?'],
+          ['Participant', 'Clear answer.'],
+        ])
+      ),
+      { method: 0 }
+    );
+    const startedAt = Date.now();
+    const parsed = await parseDocxTranscript(docx);
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    expect(parsed).toMatchObject({
+      ok: true,
+      segments: [
+        { speaker: 'Interviewer', text: 'First question?' },
+        { speaker: 'Participant', text: 'Clear answer.' },
+      ],
+    });
+  });
+
+  it('uses O(1) linked namespace scopes and caps excessive xmlns declarations (#3)', async () => {
+    // 500 root namespaces + 500 descendant elements each adding 1 namespace stays well under the 4096 cap
+    // and runs in linear time rather than O(elements * prefixes).
+    const rootNs = Array.from({ length: 500 }, (_, i) => ` xmlns:p${i}="urn:ns:${i}"`).join('');
+    const runs = Array.from(
+      { length: 500 },
+      (_, i) => `<w:r xmlns:c${i}="urn:child:${i}"><w:t>x</w:t></w:r>`
+    ).join('');
+    const scopedDocx = makeDocx(
+      wrapDoc(`<w:p><w:r><w:t>Interviewer: </w:t></w:r>${runs}</w:p>` + p('Participant: Done.'), rootNs),
+      { method: 0 }
+    );
+    const startedAt = Date.now();
+    const parsed = await parseDocxTranscript(scopedDocx);
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+    expect(parsed).toMatchObject({
+      ok: true,
+      speakers: ['Interviewer', 'Participant'],
+    });
+
+    // Exceeding the 4,096 document-wide xmlns declaration limit is rejected cleanly.
+    const tooManyNs = Array.from({ length: 4_100 }, (_, i) => ` xmlns:z${i}="urn:over:${i}"`).join('');
+    const excessiveDocx = makeDocx(wrapDoc(p('Interviewer: Hi'), tooManyNs), { method: 0 });
+    expect(await extractDocxText(excessiveDocx)).toMatchObject({
+      ok: false,
+      reason: 'invalid-docx',
+      error: expect.stringContaining('namespace'),
+    });
+  });
+
+  it('skips Track Changes deleted table rows (<w:trPr><w:del/></w:trPr>) so redacted turns never leak (#4)', async () => {
+    const tableXml =
+      '<w:tbl>' +
+      tr(['Speaker', 'Transcript']) +
+      tr(['Interviewer', 'Keep this question.']) +
+      '<w:tr><w:trPr><w:del w:id="7" w:author="Reviewer" w:date="2026-01-01T00:00:00Z"/></w:trPr>' +
+      tc('Participant') +
+      tc('Redacted private answer.') +
+      '</w:tr>' +
+      tr(['Participant', 'Keep this answer.']) +
+      '</w:tbl>';
+    const docx = makeDocx(wrapDoc(tableXml));
+
+    const extracted = await extractDocxTranscript(docx);
+    expect(extracted.ok).toBe(true);
+    if (!extracted.ok) return;
+    expect(extracted.text).not.toContain('Redacted');
+    expect(extracted.parsed).toMatchObject({
+      ok: true,
+      segments: [
+        { speaker: 'Interviewer', text: 'Keep this question.' },
+        { speaker: 'Participant', text: 'Keep this answer.' },
+      ],
+    });
+  });
+
+  it('respects <w:gridSpan> and skips header rows preceded by merged banner/title rows (#5)', async () => {
+    const mergedBanner = (text: string, span: number) =>
+      `<w:tr><w:tc><w:tcPr><w:gridSpan w:val="${span}"/></w:tcPr>${p(text)}</w:tc></w:tr>`;
+    const mergedTwoOfThree =
+      '<w:tr>' +
+      `<w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr>${p('Note: Audio paused')}</w:tc>` +
+      tc('Resumed after 30s') +
+      '</w:tr>';
+    const tableXml =
+      '<w:tbl>' +
+      mergedBanner('Interview Transcript: Site A', 2) +
+      tr(['受访者', '内容']) +
+      tr(['Interviewer', 'How did that go?']) +
+      mergedBanner('Section 2: Follow-up', 2) +
+      tr(['Participant', 'Very smoothly.']) +
+      mergedTwoOfThree +
+      '</w:tbl>';
+    const docx = makeDocx(wrapDoc(tableXml));
+
+    const extracted = await extractDocxTranscript(docx);
+    expect(extracted.ok).toBe(true);
+    if (!extracted.ok) return;
+    expect(extracted.text).not.toContain('受访者');
+    expect(extracted.text).not.toContain('Section 2');
+    expect(extracted.text).not.toContain('Audio paused');
+    expect(extracted.parsed).toMatchObject({
+      ok: true,
+      speakers: ['Interviewer', 'Participant'],
+      segments: [
+        { speaker: 'Interviewer', text: 'How did that go?' },
+        { speaker: 'Participant', text: 'Very smoothly.' },
+      ],
+    });
+  });
+
+  it('preserves authoritative table speaker boundaries when a cell quotes a speaker-like line (#6)', async () => {
+    const docx = makeDocx(
+      wrapDoc(
+        tbl([
+          ['Time', 'Speaker', 'Transcript'],
+          ['00:00:05', 'Interviewer', 'What did you write down?'],
+          ['00:00:12', 'Participant', ['I wrote this down:', 'Interviewer: The exact wording.']],
+        ])
+      )
+    );
+
+    const extracted = await extractDocxTranscript(docx);
+    expect(extracted.ok).toBe(true);
+    if (!extracted.ok) return;
+    expect(extracted.parsed).toMatchObject({
+      ok: true,
+      speakers: ['Interviewer', 'Participant'],
+      segments: [
+        { speaker: 'Interviewer', text: 'What did you write down?', offsetMs: 5_000 },
+        {
+          speaker: 'Participant',
+          text: 'I wrote this down:\nInterviewer: The exact wording.',
+          offsetMs: 12_000,
+        },
+      ],
+    });
+    expect(await parseDocxTranscript(docx)).toEqual(extracted.parsed);
+  });
+
+  it('rejects ZIP data-descriptor flag mismatches between central directory and local header (#16)', async () => {
+    const valid = buildZip([{ name: 'word/document.xml', data: wrapDoc(p('Interviewer: Hi')), method: 0 }]);
+    const mismatched = valid.slice();
+    const view = new DataView(mismatched.buffer);
+    // Locate EOCD -> central directory entry -> set GP bit 3 (0x0008) on CD flags only while local flags leave it clear.
+    const cdOffset = view.getUint32(mismatched.byteLength - 6, true);
+    const cdFlags = view.getUint16(cdOffset + 8, true);
+    view.setUint16(cdOffset + 8, cdFlags | 0x0008, true);
+
+    expect(await extractDocxText(mismatched)).toMatchObject({
+      ok: false,
+      reason: 'invalid-docx',
+      error: expect.stringContaining('flags'),
+    });
+  });
+
+  it('exports hasOle2Magic and enforces custom maxXmlBytes budgets in streaming decompression (#17)', async () => {
+    expect(hasOle2Magic(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1]))).toBe(true);
+    expect(hasOle2Magic(new Uint8Array([0x50, 0x4b, 0x03, 0x04]))).toBe(false);
+    expect(hasOle2Magic(new Uint8Array([0xd0, 0xcf]))).toBe(false);
+
+    const docx = makeDocx(
+      wrapDoc(p('Interviewer: ' + 'a'.repeat(4_000)) + p('Participant: Done.')),
+      { method: 8 }
+    );
+    const full = await extractDocxTranscript(docx);
+    expect(full.ok).toBe(true);
+    if (!full.ok) return;
+    expect(full.xmlByteLength).toBeGreaterThan(4_000);
+
+    const capped = await extractDocxTranscript(docx, { maxXmlBytes: 1_000 });
+    expect(capped).toMatchObject({
+      ok: false,
+      reason: 'too-large',
+      error: expect.stringContaining('remaining uncompressed size limit'),
+    });
+    expect(await parseDocxTranscript(docx, { maxXmlBytes: 1_000 })).toMatchObject({
+      ok: false,
+      reason: 'invalid-format',
+    });
   });
 });
