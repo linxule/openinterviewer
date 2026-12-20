@@ -12,12 +12,11 @@ import { savedBy } from './people';
 const noChange = () => {};
 
 /** One earlier version as it was saved, for anyone who can read the study: the same document, with no controls. */
-export function VersionView({ port, studyId, number, current, personId, versionHref }: {
+export function VersionView({ port, studyId, number, current, versionHref }: {
   port: ProtocolPort;
   studyId: string;
   number: number;
   current: number;
-  personId: string;
   versionHref: (version: number | null) => string;
 }) {
   const [read, setRead] = useState<{ for: number; revision: StudyRevision | 'not-found' | 'failed'; people: Person[] } | null>(null);
@@ -40,17 +39,16 @@ export function VersionView({ port, studyId, number, current, personId, versionH
   if (shown.revision === 'not-found' || shown.revision === 'failed') {
     return <Empty action={back}>{shown.revision === 'not-found' ? S.versions.notThere(number) : S.versions.readFailed}</Empty>;
   }
-  return <Stood revision={shown.revision} current={current} people={shown.people} personId={personId} back={back} />;
+  return <Stood revision={shown.revision} current={current} people={shown.people} back={back} />;
 }
 
-function Stood({ revision, current, people, personId, back }: {
+function Stood({ revision, current, people, back }: {
   revision: StudyRevision;
   current: number;
   people: Person[];
-  personId: string;
   back: React.ReactNode;
 }) {
-  const state = useDocumentState(revision.protocol.languages);
+  const state = useDocumentState(revision.protocol);
   const by = savedBy(revision.createdBy, people);
   return (
     <div className="space-y-8">
@@ -59,7 +57,14 @@ function Stood({ revision, current, people, personId, back }: {
         <p className="max-w-measure font-sans text-body text-ink-700">{S.versions.asItStood(current)}</p>
         {back}
       </div>
-      <ProtocolDocument studyId={revision.studyId} draft={revision.protocol} change={noChange} canEdit={false} personId={personId} state={state} />
+      <ProtocolDocument
+        studyId={revision.studyId}
+        historical
+        draft={revision.protocol}
+        change={noChange}
+        canEdit={false}
+        state={state}
+      />
     </div>
   );
 }

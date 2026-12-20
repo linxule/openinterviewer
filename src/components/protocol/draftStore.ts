@@ -25,7 +25,7 @@ export function tabStorage(): Storage | null {
 }
 
 const draftName = ({ personId, studyId, startingVersion }: DraftKey) =>
-  `oi:protocol-draft:${personId}:${studyId}:${startingVersion}`;
+  `oi:interview-protocol:${personId}:${studyId}:${startingVersion}`;
 
 /** A stored draft with the protocol's shape. A draft may lack words a save needs, but not be a different kind of value. */
 export function readDraft(storage: Storage | null, key: DraftKey): { protocol: Protocol; at: number } | null {

@@ -79,7 +79,7 @@ function DevProtocol() {
             studyName: savedHead.name,
             ground: savedHead.ground,
             project: study.project,
-            place: 'protocol',
+            place: 'interview-protocol',
             heading: protocolHeading(version, savedHead.revision),
             role: study.role,
             state: savedHead.revision > 0 ? 'Taking participants' : undefined,

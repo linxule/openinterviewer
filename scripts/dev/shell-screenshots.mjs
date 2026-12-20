@@ -51,16 +51,16 @@ const SHOTS = [
   { name: 'studies-signed-out', path: shown('signed-out', '/studies'), heading: 'Studies' },
   { name: 'overview-owner', path: shown('one', STUDY), heading: 'Overview', settled: 'Participant links' },
   { name: 'overview-reader', path: shown('one', STUDY, 'reader'), heading: 'Overview', settled: 'Participant links' },
-  { name: 'protocol-version-3', path: `${shown('one', `${STUDY}/protocol`)}&version=3`, heading: 'Protocol, version 3' },
-  { name: 'protocol-owner', path: shown('one', `${STUDY}/protocol`), heading: 'Protocol', settled: 'Consent page' },
-  { name: 'protocol-editor', path: shown('one', `${STUDY}/protocol`, 'editor'), heading: 'Protocol', settled: 'Consent page' },
-  { name: 'protocol-reader', path: shown('three', '/studies/ward-handover/protocol'), heading: 'Protocol', settled: 'Consent page' },
+  { name: 'protocol-version-3', path: `${shown('one', `${STUDY}/interview-protocol`)}&version=3`, heading: 'Interview protocol, version 3' },
+  { name: 'protocol-owner', path: shown('one', `${STUDY}/interview-protocol`), heading: 'Interview protocol', settled: '1. Interview guide' },
+  { name: 'protocol-editor', path: shown('one', `${STUDY}/interview-protocol`, 'editor'), heading: 'Interview protocol', settled: '1. Interview guide' },
+  { name: 'protocol-reader', path: shown('three', '/studies/ward-handover/interview-protocol'), heading: 'Interview protocol', settled: '1. Interview guide' },
   { name: 'interviews-owner', path: shown('one', `${STUDY}/interviews`), heading: 'Interviews', text: 'Interview 12' },
   { name: 'interview-12-editor', path: shown('one', `${STUDY}/interviews/12`, 'editor'), heading: 'Interview 12', text: 'I teach English at a secondary school' },
   { name: 'interview-12-reader', path: shown('one', `${STUDY}/interviews/12`, 'reader'), heading: 'Interview 12', text: 'I teach English at a secondary school' },
   { name: 'files-reader', path: shown('three', '/studies/ward-handover/files'), heading: 'Files' },
   { name: 'study-not-open', path: shown('three', '/studies/someone-elses/interviews'), heading: 'Interviews' },
-  { name: 'new-study', path: `${shown('empty', '/studies/new', 'editor')}&project=teachers-and-ai`, heading: 'New study', settled: 'Consent page' },
+  { name: 'new-study', path: `${shown('empty', '/studies/new', 'editor')}&project=teachers-and-ai`, heading: 'New study' },
 ];
 
 async function waitForServer(server) {

@@ -6,15 +6,18 @@ import type { RequestPracticeTurn } from '@/components/protocol/practiceApi';
 import type { ProtocolPort } from '@/components/protocol/store';
 import type { UploadStudyStimulus } from '@/components/protocol/stimulusApi';
 import type { Person, ProjectRole } from '@/lib/people/types';
+import { extractInterviewProtocol } from '@/lib/protocol/slices';
 import { aboutObservedStimulus, STARTING_CONSENT_BLOCKS } from '@/lib/protocol/startingTexts';
-import { MAX_STIMULUS_HTML_BYTES, type Protocol, type StudyRevision } from '@/lib/protocol/types';
+import { MAX_STIMULUS_HTML_BYTES, type StudyRevision } from '@/lib/protocol/types';
 import { ANA, BEN, MEI, newProtocol, PROJECT_ID, STUDY_ID, sharedStudy, tabStorage, upgradedProtocol, upgradedRevision } from './fixtures';
 
 const region = (name: string | RegExp) => screen.getByRole('region', { name });
 const consent = () => region('Consent page');
-const stimulusRegion = () => region('Prototype or artifact');
-const versionHref = (version: number | null) => (version === null ? '/protocol' : `/protocol?version=${version}`);
-const unfoldStimulus = () => fireEvent.click(within(stimulusRegion()).getByRole('button', { name: 'Show Prototype or artifact' }));
+const stimulusRegion = () => region('2. Prototype or stimulus');
+const versionHref = (version: number | null) => (version === null ? '/interview-protocol' : `/interview-protocol?version=${version}`);
+const openStimulus = () => fireEvent.click(screen.getByRole('button', { name: 'Change Prototype or stimulus' }));
+const closeStimulus = () => fireEvent.click(screen.getByRole('button', { name: 'Done Prototype or stimulus' }));
+const openConsentStage = () => fireEvent.click(screen.getByRole('button', { name: 'Change Participant consent and ending' }));
 
 function open({
   who = ANA,
@@ -37,8 +40,8 @@ function open({
         studyId: STUDY_ID,
         studyName: 'Classroom AI, spring',
         project: { name: 'Teachers and AI', href: '/projects/p' },
-        place: 'protocol',
-        heading: 'Protocol',
+        place: 'interview-protocol',
+        heading: 'Interview protocol',
         role,
       }}
       projectId={PROJECT_ID}
@@ -60,7 +63,7 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-describe('StimulusSection in the Protocol place', () => {
+describe('StimulusSection in the Interview protocol place', () => {
   it('enforces Law 6 role absence for Can read viewers when stimulus is off or attached', () => {
     const withHtml = upgradedProtocol();
     withHtml.stimulus = {
@@ -73,7 +76,6 @@ describe('StimulusSection in the Protocol place', () => {
 
     expect(within(stimulusRegion()).getByText(/Triage prototype/)).toBeInTheDocument();
     expect(within(stimulusRegion()).getByText(/HTML prototype/)).toBeInTheDocument();
-    unfoldStimulus();
 
     const readonlyTask = within(stimulusRegion()).getByText('Assign two patients to bays.');
     expect(readonlyTask).toBeInTheDocument();
@@ -83,9 +85,10 @@ describe('StimulusSection in the Protocol place', () => {
     expect(within(stimulusRegion()).queryAllByRole('textbox')).toHaveLength(0);
     expect(within(stimulusRegion()).queryByLabelText('HTML file')).toBeNull();
     expect(within(stimulusRegion()).queryByRole('button', { name: 'Add this sentence to the consent page' })).toBeNull();
+    expect(within(stimulusRegion()).queryByRole('button', { name: /Change|Done|Continue/ })).toBeNull();
   });
 
-  it('uploads an HTML prototype, focuses Outcome synchronously (Law 14), previews unsaved draft HTML + milestones in Try it, and saves a new version', async () => {
+  it('uploads an HTML prototype, focuses Outcome synchronously (Law 14), previews unsaved draft HTML + milestones in Try interview, and saves a new version', async () => {
     const practiceCalls: Parameters<RequestPracticeTurn>[0][] = [];
     const requestTurn: RequestPracticeTurn = async (input) => {
       practiceCalls.push(input);
@@ -102,7 +105,7 @@ describe('StimulusSection in the Protocol place', () => {
     };
 
     const { study } = open({ requestTurn });
-    unfoldStimulus();
+    openStimulus();
 
     fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
     const taskBox = within(stimulusRegion()).getByRole('textbox', { name: 'Task (optional)' });
@@ -124,8 +127,8 @@ describe('StimulusSection in the Protocol place', () => {
     // Blank title defaults from filename without extension.
     expect(within(stimulusRegion()).getByRole('textbox', { name: 'Title' })).toHaveValue('triage-board');
 
-    // Preview in Try it BEFORE saving a version!
-    fireEvent.click(screen.getByRole('button', { name: 'Try it' }));
+    // Preview in Try interview BEFORE saving a version!
+    fireEvent.click(screen.getByRole('button', { name: 'Try interview' }));
     fireEvent.click(screen.getByRole('button', { name: 'I consent — begin the interview' }));
     expect(await screen.findByText('Welcome. Try the prototype.')).toBeInTheDocument();
 
@@ -159,7 +162,7 @@ describe('StimulusSection in the Protocol place', () => {
       expect.objectContaining({ kind: 'action', label: 'Clicked Assign', detail: 'Bay 2' }),
     ]);
 
-    // Return to Protocol and save as version 2.
+    // Return to Interview protocol and save as version 2.
     fireEvent.click(screen.getByRole('button', { name: 'Back to the protocol' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
@@ -172,7 +175,7 @@ describe('StimulusSection in the Protocol place', () => {
 
   it('rejects an HTML file larger than 1 MiB with a focused failure Outcome', async () => {
     open();
-    unfoldStimulus();
+    openStimulus();
     fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
 
     const huge = new File(['x'.repeat(MAX_STIMULUS_HTML_BYTES + 10)], 'huge.html', { type: 'text/html' });
@@ -185,12 +188,13 @@ describe('StimulusSection in the Protocol place', () => {
 
   it('offers the stimulus consent sentence once in every study language, and never re-prompts after removal', () => {
     open();
-    unfoldStimulus();
+    openStimulus();
     fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'Web address (HTTPS)' }));
 
     expect(within(stimulusRegion()).getByText(STARTING_CONSENT_BLOCKS.aboutStimulus.text.en)).toBeInTheDocument();
     fireEvent.click(within(stimulusRegion()).getByRole('button', { name: 'Add this sentence to the consent page' }));
 
+    openConsentStage();
     const blocks = within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem');
     expect(blocks.at(-1)).toHaveTextContent(STARTING_CONSENT_BLOCKS.aboutStimulus.text.en);
     expect(within(stimulusRegion()).getByText(`Added as block ${blocks.length}.`)).toBeInTheDocument();
@@ -208,7 +212,7 @@ describe('StimulusSection in the Protocol place', () => {
 
   it('offers observing interactions for an HTML prototype only, with its own consent sentence beside the prototype’s', () => {
     open();
-    unfoldStimulus();
+    openStimulus();
     const observe = () => within(stimulusRegion()).queryByRole('checkbox', { name: 'Observe prototype interactions' });
     expect(observe()).toBeNull();
 
@@ -228,6 +232,7 @@ describe('StimulusSection in the Protocol place', () => {
     const add = within(stimulusRegion()).getAllByRole('button', { name: 'Add this sentence to the consent page' });
     expect(add).toHaveLength(2);
     fireEvent.click(add[0]);
+    openConsentStage();
     fireEvent.click(within(consent()).getByRole('radio', { name: 'French' }));
     expect(within(within(consent()).getByRole('list', { name: 'Consent page' })).getAllByRole('listitem').at(-1))
       .toHaveTextContent(aboutObservedStimulus.fr!);
@@ -245,7 +250,7 @@ describe('StimulusSection in the Protocol place', () => {
 
   it('keeps observing interactions on when a new build of the HTML prototype is uploaded, and shows it to a reader', async () => {
     const { study, unmount } = open();
-    unfoldStimulus();
+    openStimulus();
     fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
     const attachFile = (name: string, body: string) =>
       fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
@@ -271,7 +276,6 @@ describe('StimulusSection in the Protocol place', () => {
     unmount();
 
     open({ who: MEI, role: 'read', study });
-    unfoldStimulus();
     expect(within(stimulusRegion()).getByText('Observe prototype interactions').closest('dt')!.nextElementSibling)
       .toHaveTextContent(/^On/);
     expect(within(stimulusRegion()).queryByRole('checkbox')).toBeNull();
@@ -285,7 +289,7 @@ describe('StimulusSection in the Protocol place', () => {
           studyId: STUDY_ID,
           studyName: 'Untitled study',
           project: { name: 'Teachers and AI', href: '/projects/p' },
-          place: 'protocol',
+          place: 'interview-protocol',
           heading: 'New study',
           role: 'owner',
           unsaved: true,
@@ -300,7 +304,7 @@ describe('StimulusSection in the Protocol place', () => {
         drafts={tabStorage()}
       />,
     );
-    unfoldStimulus();
+    openStimulus();
     fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
     fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
       target: { files: [new File(['<!doctype html><html><body><p>Proto</p></body></html>'], 'proto.html', { type: 'text/html' })] },
@@ -313,9 +317,9 @@ describe('StimulusSection in the Protocol place', () => {
     expect(study.current().protocol.stimulus!.source).toMatchObject({ kind: 'html', observeInteractions: true });
   });
 
-  it('validates external HTTPS URLs, flags same-origin URLs, and unfolds to focus the URL input on Show me', async () => {
+  it('validates external HTTPS URLs, flags same-origin URLs, and opens Stage 2 to focus the URL input on Show me', async () => {
     const { study } = open();
-    unfoldStimulus();
+    openStimulus();
     fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'Web address (HTTPS)' }));
     fireEvent.change(within(stimulusRegion()).getByRole('textbox', { name: 'Title' }), {
       target: { value: 'External prototype' },
@@ -333,16 +337,16 @@ describe('StimulusSection in the Protocol place', () => {
     fireEvent.change(urlInput, { target: { value: sameOriginUrl } });
     expect(within(stimulusRegion()).getByText('Enter an address on another site, not this installation.')).toBeInTheDocument();
 
-    // Fold the section, try to Save, and verify Show me unfolds and focuses #stimulus-url.
-    fireEvent.click(within(stimulusRegion()).getByRole('button', { name: 'Hide Prototype or artifact' }));
+    // Settle Stage 2, try to Save, and verify Show me opens Stage 2 and focuses #stimulus-url synchronously.
+    closeStimulus();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
     expect(study.saves).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
-    await waitFor(() => expect(document.activeElement).toBe(within(stimulusRegion()).getByLabelText('Web address')));
+    expect(document.activeElement).toBe(within(stimulusRegion()).getByLabelText('Web address'));
 
-    // Valid cross-origin HTTPS URL saves cleanly, and turning Off returns dirty state to clean.
+    // Valid cross-origin HTTPS URL saves cleanly.
     fireEvent.change(within(stimulusRegion()).getByLabelText('Web address'), {
       target: { value: 'https://proto.example.org/checkout' },
     });
@@ -377,7 +381,7 @@ describe('StimulusSection in the Protocol place', () => {
           studyId: STUDY_ID,
           studyName: 'Untitled study',
           project: { name: 'Teachers and AI', href: '/projects/p' },
-          place: 'protocol',
+          place: 'interview-protocol',
           heading: 'New study',
           role: 'owner',
           unsaved: true,
@@ -394,7 +398,7 @@ describe('StimulusSection in the Protocol place', () => {
       />,
     );
 
-    unfoldStimulus();
+    openStimulus();
     fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
     fireEvent.change(within(stimulusRegion()).getByRole('textbox', { name: 'Task (optional)' }), {
       target: { value: 'Try assigning a patient.' },
@@ -437,7 +441,7 @@ describe('StimulusSection in the Protocol place', () => {
   });
 
   it('surfaces unavailable, ambiguous, and stale failures when attaching an HTML prototype to a new study without wiping the draft', async () => {
-    // 1. unavailable then ambiguous on the attach saveRevision step, followed by successful retry without re-uploading.
+    // 1. unavailable then ambiguous on the attach saveInterviewProtocol step, followed by successful retry without re-uploading.
     const study = sharedStudy([]);
     const basePort = study.portFor(ANA);
     const refresh = vi.fn();
@@ -446,12 +450,12 @@ describe('StimulusSection in the Protocol place', () => {
 
     const port: ProtocolPort = {
       ...basePort,
-      async saveRevision(input) {
-        if (input.expectedRevision > 0 && scriptedAttachReplies.length > 0) {
+      async saveInterviewProtocol(input) {
+        if (scriptedAttachReplies.length > 0) {
           const next = scriptedAttachReplies.shift()!;
           return { status: next };
         }
-        return basePort.saveRevision(input);
+        return basePort.saveInterviewProtocol(input);
       },
     };
     const uploadStimulus: UploadStudyStimulus = async (studyId, html) => {
@@ -465,7 +469,7 @@ describe('StimulusSection in the Protocol place', () => {
           studyId: STUDY_ID,
           studyName: 'Untitled study',
           project: { name: 'Teachers and AI', href: '/projects/p' },
-          place: 'protocol',
+          place: 'interview-protocol',
           heading: 'New study',
           role: 'owner',
           unsaved: true,
@@ -482,7 +486,7 @@ describe('StimulusSection in the Protocol place', () => {
       />,
     );
 
-    unfoldStimulus();
+    openStimulus();
     fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
     const html = '<!doctype html><html><body><p>Proto</p></body></html>';
     fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
@@ -512,7 +516,7 @@ describe('StimulusSection in the Protocol place', () => {
     });
     first.unmount();
 
-    // 2. stale conflict on the attach saveRevision step when a collaborator saved version 2 concurrently.
+    // 2. stale conflict on the attach saveInterviewProtocol step when a collaborator saved an interview-protocol change concurrently.
     const conflictStudy = sharedStudy([]);
     const anaBase = conflictStudy.portFor(ANA);
     const benBase = conflictStudy.portFor(BEN);
@@ -520,18 +524,19 @@ describe('StimulusSection in the Protocol place', () => {
 
     const conflictPort: ProtocolPort = {
       ...anaBase,
-      async saveRevision(input) {
-        if (input.expectedRevision === 1 && !injectedConcurrentSave) {
+      async saveInterviewProtocol(input) {
+        if (!injectedConcurrentSave) {
           injectedConcurrentSave = true;
-          const benDraft: Protocol = { ...conflictStudy.current().protocol, description: 'Ben’s concurrent description.' };
-          await benBase.saveRevision({
+          const v1 = conflictStudy.current().protocol;
+          const benSlice = extractInterviewProtocol({ ...v1, voice: 'browser' });
+          await benBase.saveInterviewProtocol({
             studyId: STUDY_ID,
-            expectedRevision: 1,
-            protocol: benDraft,
+            base: extractInterviewProtocol(v1),
+            interview: benSlice,
             idempotencyKey: 'ben-concurrent-v2',
           });
         }
-        return anaBase.saveRevision(input);
+        return anaBase.saveInterviewProtocol(input);
       },
     };
 
@@ -541,7 +546,7 @@ describe('StimulusSection in the Protocol place', () => {
           studyId: STUDY_ID,
           studyName: 'Untitled study',
           project: { name: 'Teachers and AI', href: '/projects/p' },
-          place: 'protocol',
+          place: 'interview-protocol',
           heading: 'New study',
           role: 'owner',
           unsaved: true,
@@ -557,7 +562,7 @@ describe('StimulusSection in the Protocol place', () => {
       />,
     );
 
-    unfoldStimulus();
+    openStimulus();
     fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
     fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
       target: { files: [new File([html], 'conflict-proto.html', { type: 'text/html' })] },
@@ -597,8 +602,8 @@ describe('StimulusSection in the Protocol place', () => {
           studyId: STUDY_ID,
           studyName: 'Classroom AI, spring',
           project: { name: 'Teachers and AI', href: '/projects/p' },
-          place: 'protocol',
-          heading: 'Protocol',
+          place: 'interview-protocol',
+          heading: 'Interview protocol',
           role: 'owner',
         }}
         projectId={PROJECT_ID}
@@ -612,7 +617,7 @@ describe('StimulusSection in the Protocol place', () => {
       />,
     );
 
-    unfoldStimulus();
+    openStimulus();
 
     // 1. Start uploading first.html, then switch to Off before it resolves.
     fireEvent.click(within(stimulusRegion()).getByRole('radio', { name: 'HTML prototype' }));
@@ -716,8 +721,8 @@ describe('StimulusSection in the Protocol place', () => {
           studyId: STUDY_ID,
           studyName: 'Classroom AI, spring',
           project: { name: 'Teachers and AI', href: '/projects/p' },
-          place: 'protocol',
-          heading: 'Protocol',
+          place: 'interview-protocol',
+          heading: 'Interview protocol',
           role: 'owner',
         }}
         projectId={PROJECT_ID}
@@ -731,7 +736,7 @@ describe('StimulusSection in the Protocol place', () => {
       />,
     );
 
-    unfoldStimulus();
+    openStimulus();
     // Make the draft dirty while staying in HTML mode, then start uploading a replacement file.
     fireEvent.change(within(stimulusRegion()).getByRole('textbox', { name: 'Title' }), {
       target: { value: 'Edited prototype' },
