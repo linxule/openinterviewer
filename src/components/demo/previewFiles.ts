@@ -1,11 +1,20 @@
 import { ENDING_WORDS } from '@/components/ui/words';
 import { analysisCsvRow } from '@/lib/export/analysisFiles';
 import { escapeMarkdownInline, quoteBlock } from '@/lib/export/transcriptsMarkdown';
+import { LANGUAGE_ENGLISH_NAMES, LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import { keptPassages, type DemoStudy } from './records';
 import type { DemoScript } from './script';
 import { CONSENT_LABELS } from './study';
 
-export const DEMO_FILES = ['transcripts.md', 'interviews.csv', 'passages.csv', 'study.json', 'consent-en.md'] as const;
+export const DEMO_FILES = [
+  'transcripts.md',
+  'interview-protocol.md',
+  'analysis-protocol.md',
+  'interviews.csv',
+  'passages.csv',
+  'study.json',
+  'consent-en.md',
+] as const;
 export type DemoFile = (typeof DEMO_FILES)[number];
 
 export function previewFile(file: DemoFile, { id, researcher, branches }: DemoScript, { protocol, version, collecting, interviews }: DemoStudy): string {
@@ -30,6 +39,66 @@ export function previewFile(file: DemoFile, { id, researcher, branches }: DemoSc
         ].join('\n\n');
       });
       return [`# ${escapeMarkdownInline(protocol.name)}`, ...sections].join('\n\n') + '\n';
+    }
+    case 'interview-protocol.md': {
+      const languages = protocol.languages
+        .map((lang) => `${LANGUAGE_ENGLISH_NAMES[lang]} (${LANGUAGE_TAGS[lang]})`)
+        .join(', ');
+      const guideLines = protocol.topicGuide.map(
+        (question, index) => `${index + 1}. Question: ${escapeMarkdownInline(question)}`,
+      );
+      return [
+        `# ${escapeMarkdownInline(protocol.name)} — interview protocol`,
+        [
+          `- Study ID: ${escapeMarkdownInline(id)}`,
+          `- Version: ${version.number}`,
+          `- Saved by: ${escapeMarkdownInline(researcher)}`,
+        ].join('\n'),
+        '## Research context',
+        `- Research question: ${escapeMarkdownInline(protocol.researchQuestion)}`,
+        '## Interview guide',
+        guideLines.join('\n'),
+        '## Live AI interviewer',
+        [
+          `- Languages: ${languages}`,
+          `- Interviewer model: ${protocol.models.interview.name}`,
+          `- Interviewer reasoning: ${protocol.models.interview.reasoning}`,
+          `- Voice input: ${protocol.voice.toLowerCase()}`,
+        ].join('\n'),
+        '### Interviewer instructions',
+        quoteBlock(protocol.instructions),
+      ].join('\n\n') + '\n';
+    }
+    case 'analysis-protocol.md': {
+      const codes =
+        protocol.codebook.length === 0
+          ? 'No codes in this version.'
+          : protocol.codebook
+              .map((label) => `- **${escapeMarkdownInline(label)}** (added by ${escapeMarkdownInline(researcher)})`)
+              .join('\n');
+      return [
+        `# ${escapeMarkdownInline(protocol.name)} — analysis protocol`,
+        [
+          `- Study ID: ${escapeMarkdownInline(id)}`,
+          `- Version: ${version.number}`,
+          `- Saved by: ${escapeMarkdownInline(researcher)}`,
+        ].join('\n'),
+        '## Research question',
+        escapeMarkdownInline(protocol.researchQuestion),
+        '## Reading focus and language',
+        [
+          `- Output language: ${LANGUAGE_ENGLISH_NAMES.en} (${LANGUAGE_TAGS.en})`,
+          `- Focus: ${escapeMarkdownInline(protocol.readingFocus || 'none')}`,
+        ].join('\n'),
+        '## Analysis models',
+        [
+          `- Reading model: ${protocol.models.readingAndComparison.name} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
+          `- Comparison model: ${protocol.models.readingAndComparison.name} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
+          `- Explore model: ${protocol.models.readingAndComparison.name} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
+        ].join('\n'),
+        '## Codebook',
+        codes,
+      ].join('\n\n') + '\n';
     }
     case 'interviews.csv':
       return analysisCsvRow(['interview', 'participant', 'reference', 'ending', 'consent_language', 'path', 'turns'])

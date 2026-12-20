@@ -59,6 +59,11 @@ function mergePeople(lists: ReadonlyArray<readonly Person[]>): Map<string, Perso
   return map;
 }
 
+function filterConsentRevisions(list: readonly RevisionSummary[]): RevisionSummary[] {
+  const changed = list.filter((summary) => summary.revision === 1 || summary.consentChanged !== false);
+  return changed.length > 0 ? changed : [...list];
+}
+
 export function FilesPlace({
   frame,
   found,
@@ -111,7 +116,7 @@ export function FilesPlace({
     setRevisions(reply.revisions);
     setExtraPeople((prev) => [...prev, ...reply.people]);
 
-    const toPreload = reply.revisions
+    const toPreload = filterConsentRevisions(reply.revisions)
       .slice(0, PRELOAD_VERSIONS_LIMIT)
       .filter((summary) => summary.revision !== current.revision);
     if (toPreload.length === 0) return;
@@ -253,15 +258,17 @@ export function FilesPlace({
     </Notice>
   ) : null;
 
-  const shownRevisions: RevisionSummary[] = revisions ?? [
-    {
-      revision: current.revision,
-      createdAt: current.createdAt,
-      createdBy: current.createdBy,
-      interviews: 0,
-      inProgress: 0,
-    },
-  ];
+  const shownRevisions: RevisionSummary[] = revisions
+    ? filterConsentRevisions(revisions)
+    : [
+        {
+          revision: current.revision,
+          createdAt: current.createdAt,
+          createdBy: current.createdBy,
+          interviews: 0,
+          inProgress: 0,
+        },
+      ];
 
   const totalInterviews = revisions
     ? revisions.reduce((sum, rev) => sum + rev.interviews, 0)
@@ -309,6 +316,42 @@ export function FilesPlace({
               </Outcome>
             ) : null}
 
+            <div className="space-y-3">
+              <div className="space-y-0.5">
+                <h3 className="font-sans text-body font-bold text-ink-900">{S.studyFiles.protocolsTitle}</h3>
+                <p className="max-w-measure text-meta text-ink-500">{S.studyFiles.protocolsDetail}</p>
+              </div>
+              <div className="flex flex-wrap items-baseline gap-x-5 gap-y-2">
+                <Button
+                  type="button"
+                  variant="quiet"
+                  {...downloadState('study-interview-protocol')}
+                  onClick={() =>
+                    void runDownload('study-interview-protocol', S.studyFiles.interviewProtocolAction, {
+                      scope: 'study',
+                      studyId,
+                      format: 'interview-protocol',
+                    })
+                  }
+                >
+                  {S.studyFiles.interviewProtocolAction}
+                </Button>
+                <Button
+                  type="button"
+                  variant="quiet"
+                  {...downloadState('study-analysis-protocol')}
+                  onClick={() =>
+                    void runDownload('study-analysis-protocol', S.studyFiles.analysisProtocolAction, {
+                      scope: 'study',
+                      studyId,
+                      format: 'analysis-protocol',
+                    })
+                  }
+                >
+                  {S.studyFiles.analysisProtocolAction}
+                </Button>
+              </div>
+            </div>
 
             <div className="space-y-6">
               <h3 className="font-sans text-body font-bold text-ink-900">{S.studyFiles.formatsLabel}</h3>
@@ -521,11 +564,11 @@ export function FilesPlace({
           title={S.consent.title}
           intro={S.consent.intro}
           fold={
-            revisions !== null && revisions.length > 0
+            revisions !== null && shownRevisions.length > 0
               ? {
                   open: consentOpen,
                   onToggle: () => setConsentOpen((was) => !was),
-                  summary: S.consent.summary(revisions.length),
+                  summary: S.consent.summary(shownRevisions.length),
                 }
               : undefined
           }

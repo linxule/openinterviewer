@@ -49,6 +49,8 @@ const PROTOCOL: DemoProtocol = {
     es: 'Gracias por contarnos cómo decides qué leer y qué dejar de lado.',
     zh: '感谢你分享自己如何决定读哪些文章、不读哪些文章。',
   },
+  readingFocus:
+    'Mark passages where participants describe why an article felt worth saving and what made returning to it feel like work.',
   codebook: [
     'Re-entry cost',
     'Borrowed obligation',

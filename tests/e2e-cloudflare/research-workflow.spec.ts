@@ -95,13 +95,31 @@ test('participant finishes before reading runs; background reading completes aft
   expect(await count(request, 'exploration')).toBe(1);
   await expectNoHorizontalScrollAt375(page);
 
-  // Files place: study ZIP archive + combined transcripts Markdown + study deletion.
+  // Files place: study ZIP archive + standalone protocol Markdown downloads + combined transcripts Markdown + study deletion.
   const zip = await downloadStudyZip(page, studyId);
   const manifest = JSON.parse(await zip.file('manifest.json')!.async('string')) as { complete: boolean; counts: Record<string, number> };
   expect(manifest.complete).toBe(true);
   expect(manifest.counts).toMatchObject({ interviews: 2, readings: 2, comparisons: 1 });
   expect(await zip.file('transcripts.md')!.async('string')).toContain(ANSWER);
   expect(await zip.file('readings.csv')!.async('string')).toContain(INSIGHT);
+  expect(await zip.file('interview-protocol/version-2.md')!.async('string')).toContain('— interview protocol');
+  expect(await zip.file('analysis-protocol/version-2.md')!.async('string')).toContain('**Context note**');
+
+  const ipDownloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download interview protocol (.md)', exact: true }).click();
+  const interviewProtocolMd = await readFile((await (await ipDownloaded).path())!, 'utf8');
+  expect(interviewProtocolMd).toContain('— interview protocol');
+  expect(interviewProtocolMd).toContain('How do people resume research after a break?');
+
+  const apDownloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download analysis protocol (.md)', exact: true }).click();
+  const analysisProtocolMd = await readFile((await (await apDownloaded).path())!, 'utf8');
+  expect(analysisProtocolMd).toContain('— analysis protocol');
+  expect(analysisProtocolMd).toContain('**Context note**');
+
+  // Codebook edit in Analysis protocol bumped version 2 without changing consent, so Consent pages lists only version 1.
+  const consentRegion = page.getByRole('region', { name: 'Consent pages', exact: true });
+  await expect(consentRegion.getByText('1 saved version.', { exact: true })).toBeVisible();
 
   const mdDownloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download transcripts (.md)', exact: true }).click();
@@ -150,5 +168,30 @@ test('pausing collection on Overview preserves study revision and resumes the sa
   await askWholeTranscripts(page, studyId);
   expect(await count(request, 'reading')).toBe(1);
   expect(await count(request, 'exploration')).toBe(1);
+  expect((await fixtureState(request)).refused).toEqual([]);
+});
+
+test('New study starting with Import transcripts opens the importer on arrival (?import=1), shows No reading yet, and queues unread readings in batch', async ({
+  page,
+  request,
+}) => {
+  await createStudy(page, `Import doorway ${Date.now()}`, { startWith: 'import' });
+  // ?import=1 opens Import a transcript immediately without clicking Import transcript.
+  const importRegion = page.getByRole('region', { name: 'Import a transcript', exact: true });
+  await expect(importRegion).toBeVisible();
+
+  await importRegion
+    .getByLabel('Transcript text', { exact: true })
+    .fill(`Interviewer: Tell me about resuming after a break.\nParticipant: ${ANSWER}`);
+  await importRegion.getByRole('button', { name: 'Import transcript', exact: true }).click();
+
+  await expect(page.getByText(/Imported Interview 1\./)).toBeVisible();
+  const row = page.getByRole('link', { name: /Interview 1/ });
+  await expect(row).toContainText('No reading yet');
+
+  await page.getByRole('button', { name: 'Get reading for 1 unread interview', exact: true }).click();
+  await expect(page.getByText('Asked for a reading for 1 interview.', { exact: true })).toBeVisible();
+  await expect(row).toContainText('Reading running');
+  await expect.poll(() => count(request, 'reading'), { timeout: 60_000 }).toBe(1);
   expect((await fixtureState(request)).refused).toEqual([]);
 });

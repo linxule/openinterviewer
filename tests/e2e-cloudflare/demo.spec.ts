@@ -111,14 +111,15 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('button', { name: 'Make a link' })).toBeFocused();
 
-  await place('Protocol');
+  await place('Interview protocol');
   const researcher = page.locator('[data-researcher-scope]');
-  const preview = page.getByRole('region', { name: 'What a participant reads' });
   // One mark per meaning: the current place and the chosen colour are each a bar, never also underlined.
-  for (const chosen of [studyNav.getByRole('button', { name: 'Protocol', exact: true }), page.locator('label', { has: page.getByRole('radio', { name: 'Teal' }) })]) {
+  for (const chosen of [studyNav.getByRole('button', { name: 'Interview protocol', exact: true }), page.locator('label', { has: page.getByRole('radio', { name: 'Teal' }) })]) {
     await expect(chosen).toHaveCSS('text-decoration-line', 'none');
     await expect(chosen).toHaveCSS('border-bottom-width', '3px');
   }
+  await page.getByRole('button', { name: 'Change Participant consent and ending', exact: true }).click();
+  const preview = page.getByRole('region', { name: 'What a participant reads' });
   await page.getByText('Night', { exact: true }).click();
   await expect(researcher).toHaveAttribute('data-theme', 'night');
   await expect(researcher.locator('[data-surface="sheet"]').first()).toHaveCSS('background-color', 'rgb(14, 14, 14)');
@@ -130,6 +131,10 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   await expect(preview).toContainText(clause);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Saved as version 2. Anyone opening the participant link now will see this version.')).toBeFocused();
+
+  await place('Analysis protocol');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 2, name: /Codebook/ })).toBeFocused();
 
   await place('Interviews');
   await page.getByRole('searchbox', { name: 'Search interviews' }).fill('4f8a2c91');
@@ -144,6 +149,14 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
 
   await place('Files');
   await expect(page.getByLabel('transcripts.md preview')).toContainText('4f8a2c91');
+  await page.getByText('interview-protocol.md', { exact: true }).click();
+  await expect(page.getByLabel('interview-protocol.md preview')).toContainText(
+    '# Reading lists people actually return to — interview protocol',
+  );
+  await page.getByText('analysis-protocol.md', { exact: true }).click();
+  await expect(page.getByLabel('analysis-protocol.md preview')).toContainText(
+    '# Reading lists people actually return to — analysis protocol',
+  );
   await page.getByText('passages.csv', { exact: true }).click();
   await expect(page.getByLabel('passages.csv preview')).toContainText('Intent at save time');
   await page.getByText('consent-en.md', { exact: true }).click();

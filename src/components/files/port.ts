@@ -7,7 +7,7 @@ import {
   hasProjectTranscriptsV2CompleteMarker,
   hasTranscriptsV2CompleteMarker,
 } from '@/lib/export/v6/formats';
-import type { SingleStudyFormat } from '@/lib/export/v6/streams';
+import type { ProtocolStudyFormat, SingleStudyFormat } from '@/lib/export/v6/streams';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { MethodInput, MethodReply } from '@/lib/storage/methods';
 
@@ -28,8 +28,10 @@ export const UNSERVED_FILES_PORT: FilesPort = {
 
 export type StudyFound = Extract<MethodReply<'readStudy'>, { status: 'found' }>;
 
+export type StudyDownloadFormat = 'zip' | SingleStudyFormat | ProtocolStudyFormat;
+
 export type DownloadTarget =
-  | { scope: 'study'; studyId: string; format: 'zip' | SingleStudyFormat }
+  | { scope: 'study'; studyId: string; format: StudyDownloadFormat }
   | { scope: 'consent'; studyId: string; version: number; language: InterviewLanguage }
   | { scope: 'project'; projectId: string; format: 'zip' | 'transcripts' };
 
@@ -78,8 +80,10 @@ function fallbackFilename(target: DownloadTarget): string {
     return `${target.studyId}-consent-v${target.version}-${target.language}.md`;
   }
   if (target.format === 'zip') return `${target.studyId}-export.zip`;
-  const suffixes: Record<SingleStudyFormat, string> = {
+  const suffixes: Record<SingleStudyFormat | ProtocolStudyFormat, string> = {
     transcripts: 'transcripts.md',
+    'interview-protocol': 'interview-protocol.md',
+    'analysis-protocol': 'analysis-protocol.md',
     json: 'export.json',
     jsonl: 'interviews.jsonl',
     'interviews-csv': 'interviews.csv',
@@ -175,6 +179,11 @@ export const downloadExportFromApi: DownloadHandler = async (target) => {
   const text = new TextDecoder('utf-8').decode(bytes);
   if (target.scope === 'study' && target.format === 'transcripts') {
     if (!hasTranscriptsV2CompleteMarker(text)) return { status: 'changed' };
+  } else if (
+    target.scope === 'study'
+    && (target.format === 'interview-protocol' || target.format === 'analysis-protocol')
+  ) {
+    if (text.trim().length === 0) return { status: 'changed' };
   } else if (target.scope === 'project' && target.format === 'transcripts') {
     if (!hasProjectTranscriptsV2CompleteMarker(text)) return { status: 'changed' };
   } else if (target.scope === 'study' && target.format === 'json') {

@@ -12,7 +12,7 @@ import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { expect, test, type Page } from '@playwright/test';
 import { FOLLOWUP, GREETING } from './fixtureData.mjs';
-import { control, createStudy, fixtureState, generateLink } from './journey';
+import { control, createStudy, fixtureState, generateLink, openStage } from './journey';
 
 const PROTOTYPE_HTML = `<!doctype html>
 <html>
@@ -54,19 +54,17 @@ test('v6.6 HTML observation, consent sentences, 375px prototype pointing snapsho
   trackErrors(page);
 
   const { studyId } = await createStudy(page, `v6.6 Experience ${Date.now()}`);
-  await page.goto(`/studies/${studyId}/protocol`);
+  await page.goto(`/studies/${studyId}/interview-protocol`);
 
   // 1. Configure interviewerVoice: 'provider' and add its consent sentence.
-  const settingsRegion = page.getByRole('region', { name: 'Settings', exact: true });
-  await settingsRegion.getByRole('button', { name: 'Show Settings', exact: true }).click();
+  const settingsRegion = await openStage(page, 'voice');
   await settingsRegion.getByRole('radio', { name: /^AI voice service/ }).check();
   await expect(settingsRegion.getByText(/questions may be spoken aloud using speech synthesis from an AI service/i)).toBeVisible();
   await settingsRegion.getByRole('button', { name: 'Add this sentence to the consent page', exact: true }).click();
   await expect(settingsRegion.getByText(/Added as block \d+\./)).toBeVisible();
 
   // 2. Configure HTML prototype with observeInteractions: true and add both prototype consent sentences.
-  const stimulusSection = page.getByRole('region', { name: 'Prototype or artifact', exact: true });
-  await stimulusSection.getByRole('button', { name: 'Show Prototype or artifact', exact: true }).click();
+  const stimulusSection = await openStage(page, 'stimulus');
   await stimulusSection
     .locator('label', { has: page.getByRole('radio', { name: 'HTML prototype', exact: true }) })
     .click();

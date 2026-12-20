@@ -74,46 +74,76 @@ export async function ensureProject(page: Page, name = `Project ${Date.now()}`):
   return { projectId: href!.split('/').pop()!, projectName: name };
 }
 
-export async function selectOpenAiModel(page: Page): Promise<void> {
-  const showSettings = page.getByRole('button', { name: 'Show Settings', exact: true });
-  if (await showSettings.isVisible()) {
-    await showSettings.click();
+export async function openStage(page: Page, id: string): Promise<Locator> {
+  const stage = page.locator(`#${id}`);
+  await expect(stage).toBeVisible();
+  if ((await stage.getAttribute('data-stage')) === 'settled') {
+    await stage.getByRole('button', { name: /^Change\b/ }).click();
   }
-  await page.getByRole('button', { name: 'Change, model for everything', exact: true }).click();
-  await page.getByRole('group', { name: 'OpenAI', exact: true }).getByRole('radio', { name: /GPT-6\.2 Sol/ }).check();
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(stage).toHaveAttribute('data-stage', 'open');
+  return stage;
 }
 
 export async function createStudy(
   page: Page,
   name = `Cloudflare study ${Date.now()}`,
-  options: { projectId?: string; voice?: 'off' | 'device'; codeLabel?: string } = {},
+  options: {
+    projectId?: string;
+    voice?: 'off' | 'device';
+    codeLabel?: string;
+    startWith?: 'import' | 'interview-protocol' | 'analysis-protocol';
+  } = {},
 ): Promise<{ studyUrl: string; studyId: string; projectId: string }> {
   const projectId = options.projectId ?? (await ensureProject(page)).projectId;
   await page.goto(`/studies/new?project=${encodeURIComponent(projectId)}`);
   await expect(page.getByRole('heading', { name: 'New study', level: 1 })).toBeVisible();
   await page.getByLabel('Study name', { exact: true }).fill(name);
+  await page.getByLabel(/^Research question/).fill('How do people resume research after a break?');
 
-  await page.getByRole('button', { name: 'Show About this study', exact: true }).click();
-  await page.getByLabel('Research question', { exact: true }).fill('How do people resume research after a break?');
+  if (options.startWith === 'import') {
+    await page.getByRole('radio', { name: /^Import transcripts/ }).check();
+  } else if (options.startWith === 'analysis-protocol') {
+    await page.getByRole('radio', { name: /^Design analysis protocol/ }).check();
+  }
+
+  const submitButton = page
+    .locator('main button[type="submit"]')
+    .or(page.getByRole('main').getByRole('button', { name: /^(Create|Start|Continue|Save)/ }))
+    .first();
+  await submitButton.click();
+
+  if (options.startWith === 'import') {
+    await expect(page).toHaveURL(/\/studies\/[0-9a-f-]+\/interviews\?import=1$/);
+  } else if (options.startWith === 'analysis-protocol') {
+    await expect(page).toHaveURL(/\/studies\/[0-9a-f-]+\/analysis-protocol$/);
+  } else {
+    await expect(page).toHaveURL(/\/studies\/[0-9a-f-]+\/interview-protocol$/);
+  }
+  const studyId = new URL(page.url()).pathname.split('/')[2];
+
+  if (options.voice === 'device') {
+    if (!new URL(page.url()).pathname.endsWith('/interview-protocol')) {
+      await page.goto(`/studies/${studyId}/interview-protocol`);
+    }
+    const voiceStage = await openStage(page, 'voice');
+    await voiceStage.getByRole('radio', { name: /Participant’s computer/ }).check();
+    const offerButton = voiceStage.getByRole('button', { name: 'Add this sentence to the consent page', exact: true });
+    if (await offerButton.isVisible()) await offerButton.click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText(/Saved as version \d+\./)).toBeVisible();
+  }
 
   if (options.codeLabel) {
-    await page.getByRole('button', { name: 'Show Codebook', exact: true }).click();
-    await page.getByRole('button', { name: 'Add a code', exact: true }).click();
-    await page.getByLabel('Code', { exact: true }).fill(options.codeLabel);
-    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.goto(`/studies/${studyId}/analysis-protocol#codebook`);
+    const codebookStage = await openStage(page, 'codebook');
+    await codebookStage.getByRole('button', { name: /^(Add a code|Add code|\+ Add code)$/ }).first().click();
+    await codebookStage.getByLabel(/^(Code|Code name|Label|New code)$/).first().fill(options.codeLabel);
+    const doneBtn = codebookStage.getByRole('button', { name: 'Done', exact: true });
+    if (await doneBtn.isVisible()) await doneBtn.click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.getByText(/Saved as version \d+\./)).toBeVisible();
   }
 
-  await selectOpenAiModel(page);
-  if (options.voice === 'device') {
-    await page.getByRole('radio', { name: /Participant’s computer/ }).check();
-    const offerButton = page.getByRole('button', { name: 'Add this sentence to the consent page', exact: true });
-    if (await offerButton.isVisible()) await offerButton.click();
-  }
-
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page).toHaveURL(/\/studies\/[0-9a-f-]+\/protocol$/);
-  const studyId = new URL(page.url()).pathname.split('/')[2];
   return { studyUrl: `/studies/${studyId}`, studyId, projectId };
 }
 
@@ -124,12 +154,38 @@ export async function generateLink(page: Page, studyId?: string): Promise<string
     await page.getByRole('link', { name: 'Overview', exact: true }).click();
     await expect(page).toHaveURL(/\/studies\/[0-9a-f-]+$/);
   }
+  const resolvedStudyId = studyId ?? new URL(page.url()).pathname.split('/')[2];
   await page.getByRole('button', { name: 'Make a link', exact: true }).click();
   await page.getByRole('button', { name: 'Make link', exact: true }).click();
   const linkInput = page.locator('input[readonly]');
   await expect(linkInput).toHaveValue(/\/p\/[A-Za-z0-9_-]{43}$/);
   const participantLink = await linkInput.inputValue();
   expect(new URL(participantLink).origin).toBe('https://workflow.example.test');
+
+  const read = await rpcCall<{ status: string; study?: { collecting: string } }>(page, 'readStudy', {
+    studyId: resolvedStudyId,
+  });
+  if (read.study?.collecting !== 'open') {
+    const resumeButton = page
+      .getByRole('button', {
+        name: /^(Take participants again|Open for live interviews|Open collection|Start taking participants)$/i,
+      })
+      .first();
+    if (await resumeButton.isVisible()) {
+      await resumeButton.click();
+      await expect
+        .poll(async () => {
+          const next = await rpcCall<{ study?: { collecting: string } }>(page, 'readStudy', {
+            studyId: resolvedStudyId,
+          });
+          return next.study?.collecting;
+        })
+        .toBe('open');
+    } else {
+      await rpcCall(page, 'setCollecting', { studyId: resolvedStudyId, collecting: 'open' });
+    }
+  }
+
   return new URL(participantLink).pathname;
 }
 

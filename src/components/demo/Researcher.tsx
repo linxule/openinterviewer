@@ -1,5 +1,6 @@
 import { Button, Page, PLACES, ResearcherScope, STUDY_STATE_WORDS, StudyFrame } from '@/components/ui';
 import { DemoAnalysis } from './Analysis';
+import { DemoAnalysisProtocolPlace } from './AnalysisProtocol';
 import { DemoFiles } from './Files';
 import { DemoInterviewDetail } from './Interview';
 import { DemoInterviewList } from './InterviewRegister';
@@ -43,10 +44,11 @@ export function DemoResearcher({ demo }: { demo: DemoSession }) {
           actions={actions}
         >
           {place === 'overview' ? <DemoOverview demo={demo} /> : null}
-          {place === 'protocol' ? <DemoProtocolPlace demo={demo} /> : null}
+          {place === 'interview-protocol' ? <DemoProtocolPlace demo={demo} /> : null}
           {place === 'interviews' ? (
             interview ? <DemoInterviewDetail key={interview.number} demo={demo} interview={interview} /> : <DemoInterviewList demo={demo} />
           ) : null}
+          {place === 'analysis-protocol' ? <DemoAnalysisProtocolPlace demo={demo} /> : null}
           {place === 'analysis' ? <DemoAnalysis demo={demo} /> : null}
           {place === 'files' ? <DemoFiles demo={demo} /> : null}
         </StudyFrame>
