@@ -572,7 +572,7 @@ describe('Analysis protocol place', () => {
           return {
             status: 'person',
             person: ANA,
-            memberships: [{ projectId: setup.dataset.projectId, role: 'owner' }],
+            memberships: [{ projectId: setup.dataset.projectId, personId: ANA.id, role: 'owner' }],
           };
         },
         readStudy: (input) => setup.controller.port.readStudy(input),
@@ -583,6 +583,7 @@ describe('Analysis protocol place', () => {
               {
                 id: setup.dataset.projectId,
                 name: setup.dataset.projectName,
+                owner: ANA,
                 role: 'owner',
                 studies: 1,
                 members: 2,
@@ -623,7 +624,7 @@ describe('Analysis protocol place', () => {
       interviews: UNSERVED_INTERVIEWS_PORT,
       analysis: setup.controller.port,
       files: UNSERVED_FILES_PORT,
-      requestTurn: unavailable,
+      requestTurn: async () => ({ status: 'failed' as const }),
     };
 
     render(
