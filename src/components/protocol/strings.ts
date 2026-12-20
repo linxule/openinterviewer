@@ -26,8 +26,9 @@ export const S = {
   },
 
   framing: {
-    noQuestion: 'No research question set yet.',
-    editOnOverview: 'Edit study name, color, or research question on Overview',
+    noQuestion: 'No research question yet.',
+    editOnOverview: 'Edit on Overview',
+    addOnOverview: 'Add on Overview',
   },
 
   actions: {

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { readingModelRef, servedModel } from '@/components/passages/compare';
 import {
   Button,
   Code as CodePart,
@@ -15,6 +16,7 @@ import {
   Time,
   UnlocatedQuote,
   Verbatim,
+  useAnnounce,
   useOutcome,
 } from '@/components/ui';
 import type { AnalysisPlacePort } from '@/components/studyAnalysis/port';
@@ -33,6 +35,10 @@ export interface LoadedInterviewReadings {
   decisions: ResearcherDecision[];
 }
 
+export type EnsureSavedForTestResult =
+  | { status: 'already-clean' | 'saved'; revision: number }
+  | { status: 'blocked' };
+
 export const TEST_READING_POLL_MS = 1500;
 export const TEST_READING_MAX_POLLS = 20;
 
@@ -41,19 +47,13 @@ export interface TestReadingAsideProps {
   readingsByInterviewId: Readonly<Record<string, LoadedInterviewReadings>>;
   codebook: readonly Code[];
   interviewsHref: string;
-  ensureSaved: () => Promise<'already-clean' | 'saved' | 'blocked'>;
+  ensureSaved: () => Promise<EnsureSavedForTestResult>;
   port: Pick<AnalysisPlacePort, 'listReadings' | 'requestReading'>;
   onReadingsLoaded: (interviewId: string, loaded: LoadedInterviewReadings, people: readonly Person[]) => void;
 }
 
 function isActiveReadingState(state: ShownReading['state']): boolean {
   return state === 'pending' || state === 'claimed' || state === 'started';
-}
-
-function readingModelText(reading: ShownReading): string | null {
-  if (reading.model) return `${reading.model.provider}:${reading.model.model}`;
-  if (reading.execution?.model) return reading.execution.model;
-  return null;
 }
 
 export function TestReadingAside({
@@ -66,6 +66,7 @@ export function TestReadingAside({
   onReadingsLoaded,
 }: TestReadingAsideProps) {
   const headingId = useId();
+  const announce = useAnnounce();
   const [selectedInterviewId, setSelectedInterviewId] = useState<string>(() => interviews[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -75,6 +76,7 @@ export function TestReadingAside({
     check?: true;
   }>();
   const attemptRef = useRef<{ signature: string; key: string } | null>(null);
+  const ambiguousRef = useRef<{ interviewId: string; expectedGeneration: number } | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -89,6 +91,7 @@ export function TestReadingAside({
 
   useEffect(() => {
     if (selectedInterview && selectedInterview.id !== selectedInterviewId) {
+      ambiguousRef.current = null;
       setSelectedInterviewId(selectedInterview.id);
     }
   }, [selectedInterview, selectedInterviewId]);
@@ -130,6 +133,9 @@ export function TestReadingAside({
   }, [readingsByInterviewId, reloadInterviewReadings, selectedInterview]);
 
   // Bounded unmount-safe polling while an active reading is pending/claimed/started.
+  // Never call `useOutcome().say` from a timer: update the reading in place and
+  // announce politely via `useAnnounce` so keyboard focus stays in whatever stage
+  // field the researcher is editing (SYSTEM.md Laws 8 & 14).
   const activePollTarget =
     selectedInterview && latest && isActiveReadingState(latest.state)
       ? `${selectedInterview.id}:${latest.generation}`
@@ -156,8 +162,15 @@ export function TestReadingAside({
         ) ?? null;
         if (newest && isActiveReadingState(newest.state)) {
           scheduleNext();
-        } else if (newest?.state === 'complete') {
-          say({ words: S.testReading.ready(interviewNumber) });
+        } else if (newest) {
+          clear();
+          if (newest.state === 'complete') {
+            announce(S.testReading.ready(interviewNumber));
+          } else if (newest.state === 'recovery-required') {
+            announce(S.testReading.recoveryRequired);
+          } else if (newest.state !== 'cancelled') {
+            announce(S.testReading.failedRun);
+          }
         }
       }, TEST_READING_POLL_MS);
     };
@@ -167,7 +180,7 @@ export function TestReadingAside({
       cancelled = true;
       if (timer !== null) clearTimeout(timer);
     };
-  }, [activePollTarget, reloadInterviewReadings, say, selectedInterview]);
+  }, [activePollTarget, announce, clear, reloadInterviewReadings, selectedInterview]);
 
   if (!selectedInterview) return null;
 
@@ -177,8 +190,9 @@ export function TestReadingAside({
     clear();
     setBusy(true);
     try {
-      const saveOutcome = await ensureSaved();
-      if (!mountedRef.current || saveOutcome === 'blocked') return;
+      const saveResult = await ensureSaved();
+      if (!mountedRef.current || saveResult.status === 'blocked') return;
+      const savedNow = saveResult.status === 'saved';
 
       let currentLoaded = readingsByInterviewId[targetInterview.id];
       if (!currentLoaded) {
@@ -195,7 +209,7 @@ export function TestReadingAside({
         (max, candidate) => Math.max(max, candidate.generation),
         0,
       );
-      const signature = `${targetInterview.id}:${expectedGeneration}`;
+      const signature = `${targetInterview.id}:${expectedGeneration}:${saveResult.revision}`;
       const attempt =
         attemptRef.current?.signature === signature
           ? attemptRef.current
@@ -209,9 +223,14 @@ export function TestReadingAside({
       if (!mountedRef.current) return;
 
       if (reply.status === 'ambiguous') {
+        ambiguousRef.current = {
+          interviewId: targetInterview.id,
+          expectedGeneration,
+        };
         say({ words: S.testReading.unconfirmed, check: true });
         return;
       }
+      ambiguousRef.current = null;
       attemptRef.current = null;
 
       if (reply.status === 'accepted' || reply.status === 'existing') {
@@ -221,29 +240,58 @@ export function TestReadingAside({
           (found, candidate) => (!found || candidate.generation > found.generation ? candidate : found),
           null,
         ) ?? null;
-        const settledNow = newest?.state === 'complete' && newest.generation >= reply.generation;
+        const matchedRun =
+          refreshed?.readings.find((r) => r.runId === reply.runId || r.generation === reply.generation)
+          ?? newest;
+        if (
+          reply.status === 'existing'
+          && matchedRun !== null
+          && matchedRun.specRevision !== saveResult.revision
+        ) {
+          say({
+            words: savedNow
+              ? S.testReading.savedButOlderRunning(saveResult.revision, matchedRun.specRevision)
+              : S.testReading.olderRunning(matchedRun.specRevision),
+          });
+          return;
+        }
+        const settledNow = matchedRun?.state === 'complete' && matchedRun.generation >= reply.generation;
         if (settledNow) {
           say({
-            words:
-              saveOutcome === 'saved'
-                ? S.testReading.savedAndReady(targetInterview.number)
-                : S.testReading.ready(targetInterview.number),
+            words: savedNow
+              ? S.testReading.savedAndReady(targetInterview.number)
+              : S.testReading.ready(targetInterview.number),
           });
         } else {
           say({
-            words:
-              saveOutcome === 'saved'
-                ? S.testReading.savedAndQueued(targetInterview.number)
-                : S.testReading.queued(targetInterview.number),
+            words: savedNow
+              ? S.testReading.savedAndQueued(targetInterview.number)
+              : S.testReading.queued(targetInterview.number),
           });
         }
         return;
       }
 
       if (reply.status === 'state-changed') {
-        await reloadInterviewReadings(targetInterview.id);
+        const refreshed = await reloadInterviewReadings(targetInterview.id);
         if (!mountedRef.current) return;
-        say({ words: S.testReading.stateChanged });
+        const newest = refreshed?.readings.reduce<ShownReading | null>(
+          (found, candidate) => (!found || candidate.generation > found.generation ? candidate : found),
+          null,
+        ) ?? null;
+        if (newest && isActiveReadingState(newest.state) && newest.specRevision !== saveResult.revision) {
+          say({
+            words: savedNow
+              ? S.testReading.savedButOlderRunning(saveResult.revision, newest.specRevision)
+              : S.testReading.olderRunning(newest.specRevision),
+          });
+        } else {
+          say({
+            words: savedNow
+              ? S.testReading.savedAndStateChanged(saveResult.revision)
+              : S.testReading.stateChanged,
+          });
+        }
         return;
       }
 
@@ -272,8 +320,41 @@ export function TestReadingAside({
         (found, candidate) => (!found || candidate.generation > found.generation ? candidate : found),
         null,
       );
+      const pendingAmbiguous =
+        ambiguousRef.current?.interviewId === selectedInterview.id ? ambiguousRef.current : null;
+      if (pendingAmbiguous) {
+        ambiguousRef.current = null;
+        attemptRef.current = null;
+        if (!newest || newest.generation <= pendingAmbiguous.expectedGeneration) {
+          say({ words: S.testReading.notStarted });
+          return;
+        }
+        if (newest.state === 'complete') {
+          say({ words: S.testReading.ready(selectedInterview.number) });
+          return;
+        }
+        if (isActiveReadingState(newest.state)) {
+          say({ words: S.testReading.queued(selectedInterview.number) });
+          return;
+        }
+        say({
+          words:
+            newest.state === 'recovery-required'
+              ? S.testReading.recoveryRequired
+              : S.testReading.failedRun,
+          failed: true,
+        });
+        return;
+      }
+
       if (newest?.state === 'complete') {
         say({ words: S.testReading.ready(selectedInterview.number) });
+      } else if (newest && isActiveReadingState(newest.state)) {
+        say({ words: S.testReading.stillRunning });
+      } else if (newest?.state === 'recovery-required') {
+        say({ words: S.testReading.recoveryRequired, failed: true });
+      } else if (newest && newest.state !== 'cancelled') {
+        say({ words: S.testReading.failedRun, failed: true });
       } else {
         clear();
       }
@@ -289,7 +370,8 @@ export function TestReadingAside({
       )
     : [];
   const codeById = new Map(codebook.map((entry) => [entry.id, entry.label]));
-  const modelText = latestComplete ? readingModelText(latestComplete) : null;
+  const ref = latestComplete ? readingModelRef(latestComplete) : null;
+  const served = latestComplete ? servedModel(latestComplete) : null;
   const latestNonComplete =
     !isWaiting
     && latest !== null
@@ -314,6 +396,7 @@ export function TestReadingAside({
             <select
               value={selectedInterview.id}
               onChange={(event) => {
+                ambiguousRef.current = null;
                 clear();
                 setSelectedInterviewId(event.target.value);
               }}
@@ -369,14 +452,24 @@ export function TestReadingAside({
             <p>
               <Facts
                 items={[
-                  modelText ? (
+                  latestComplete.execution || latestComplete.model ? (
                     <>
-                      {READING_WORDS.by} <Coordinate>{modelText}</Coordinate>
+                      {READING_WORDS.by}{' '}
+                      {ref === null ? S.testReading.noModelNamed : <Coordinate>{ref}</Coordinate>}
+                      {latestComplete.completedAt === null ? null : (
+                        <>
+                          , <Time at={latestComplete.completedAt} />
+                        </>
+                      )}
                     </>
-                  ) : (
-                    `${READING_WORDS.by} ${S.testReading.noModelNamed}`
+                  ) : latestComplete.completedAt === null ? null : (
+                    <Time at={latestComplete.completedAt} />
                   ),
-                  latestComplete.completedAt !== null ? <Time at={latestComplete.completedAt} /> : null,
+                  served ? (
+                    <>
+                      {S.testReading.served} <Coordinate>{served}</Coordinate>
+                    </>
+                  ) : null,
                   S.testReading.versionFact(latestComplete.specRevision),
                 ]}
               />

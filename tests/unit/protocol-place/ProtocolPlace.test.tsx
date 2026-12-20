@@ -92,7 +92,7 @@ describe('the Interview protocol place', () => {
 
     // Shared framing context + Overview link + standalone .md download action at head.
     expect(screen.getAllByText('How do secondary teachers verify AI lesson materials?').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole('link', { name: 'Edit study name, color, or research question on Overview' }))
+    expect(screen.getByRole('link', { name: 'Edit on Overview' }))
       .toHaveAttribute('href', `/studies/${STUDY_ID}`);
     const downloadLink = screen.getByRole('link', { name: 'Download protocol (.md)' });
     expect(downloadLink).toHaveAttribute('href', `/api/export/studies/${STUDY_ID}?format=interview-protocol`);
@@ -556,7 +556,7 @@ describe('the Interview protocol place', () => {
     expect(screen.getByText('You can read this project')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Download protocol (.md)' }))
       .toHaveAttribute('href', `/api/export/studies/${STUDY_ID}?format=interview-protocol`);
-    expect(screen.queryByRole('link', { name: /Edit study name/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Edit on Overview|Add on Overview/ })).toBeNull();
     expect(within(within(consent()).getByRole('list')).getByText(/This study asks teachers how they use AI in lessons/)).toBeInTheDocument();
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
     const buttons = screen.queryAllByRole('button').map((button) => button.textContent ?? '');
@@ -600,7 +600,10 @@ describe('the Interview protocol place', () => {
     rewriteFirstQuestion('Ben’s question.');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
-    expect(screen.getByText(/saved by b\.okafor@uni\.edu/)).toBeInTheDocument();
+    // Live sheet omits a top VersionLine under h1; version attribution lives in the folded Versions footer.
+    expect(screen.queryByText(/Version 2 · saved by/)).toBeNull();
+    unfold('Versions');
+    expect(await within(region('Versions')).findByText(/saved by b\.okafor@uni\.edu/)).toBeInTheDocument();
     ben.unmount();
 
     open({ study, start: upgradedRevision() });
@@ -823,7 +826,7 @@ describe('the Interview protocol place', () => {
     });
 
     // Base advanced to version 2, post-flight draft is preserved, focus stays on the input, and ActionBar remains dirty.
-    expect(screen.getByText(/Version 2/)).toBeInTheDocument();
+    expect(within(region('Versions')).getByText('2 versions.')).toBeInTheDocument();
     expect(contactInput).toHaveValue('v3@uni.edu');
     expect(document.activeElement).toBe(contactInput);
     expect(screen.queryByText(/^Saved as version 2\./)).toBeNull();
@@ -1136,7 +1139,8 @@ describe('the Interview protocol place', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Check' }));
 
     // Check recognizes the server's interview slice matched our attempted slice (even at version 3!) and preserves post-flight edits.
-    await waitFor(() => expect(screen.getByText(/Version 3/)).toBeInTheDocument());
+    await waitFor(() => expect(within(region('Versions')).getByText('3 versions.')).toBeInTheDocument());
+    expect(screen.getAllByText('Updated RQ on v3').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByRole('region', { name: /saved version/ })).toBeNull();
     expect(contactInput).toHaveValue('followup-v4@uni.edu');
     expect(readDraft(drafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 3 })?.protocol.researcherContact)
@@ -1148,5 +1152,107 @@ describe('the Interview protocol place', () => {
     expect(study.current().revision).toBe(4);
     expect(study.current().protocol.researcherContact).toBe('followup-v4@uni.edu');
     expect(study.current().protocol.researchQuestion).toBe('Updated RQ on v3');
+  });
+
+  it('rebases an unsaved tab draft seamlessly when Study framing saves a new version on Overview, and preserves conflicts when the interview slice itself changed', async () => {
+    const startProtocol = upgradedProtocol();
+    startProtocol.researchQuestion = '';
+    const study = sharedStudy([upgradedRevision(startProtocol)]);
+    const drafts = tabStorage();
+
+    // 1. Ana edits the interview guide at version 1 (no research question yet -> "Add on Overview"), then visits Overview.
+    const firstVisit = open({ study, drafts });
+    expect(screen.getByRole('link', { name: 'Add on Overview' })).toHaveAttribute('href', `/studies/${STUDY_ID}`);
+    rewriteFirstQuestion('How do you verify AI lesson drafts before class?');
+    expect(readDraft(drafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 1 })).not.toBeNull();
+    firstVisit.unmount();
+
+    // On Overview, Ana saves a research question (advancing revision from 1 to 2 without touching the interview slice).
+    const v1 = study.current();
+    await study.portFor(ANA).saveStudyFraming({
+      studyId: STUDY_ID,
+      base: extractStudyFraming(v1.protocol),
+      framing: {
+        ...extractStudyFraming(v1.protocol),
+        researchQuestion: 'How do secondary teachers verify AI lesson drafts?',
+      },
+      idempotencyKey: 'ana-overview-rq-v2',
+    });
+    expect(study.current().revision).toBe(2);
+
+    // Returning to Interview protocol at version 2 rebases Ana's unsaved guide draft onto version 2!
+    const secondVisit = open({ study, drafts });
+    expect(screen.getByText(/Restored your unsaved changes/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Edit on Overview' })).toHaveAttribute('href', `/studies/${STUDY_ID}`);
+    expect(screen.getAllByText('How do secondary teachers verify AI lesson drafts?').length).toBeGreaterThanOrEqual(1);
+    expect(readDraft(drafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 1 })).toBeNull();
+    expect(readDraft(drafts, { personId: ANA.id, studyId: STUDY_ID, startingVersion: 2 })).not.toBeNull();
+
+    openStage('Interview guide');
+    expect(within(guideStage()).getByText('How do you verify AI lesson drafts before class?')).toBeInTheDocument();
+
+    // Saving commits version 3 cleanly with zero stale conflict, preserving both the v2 research question and the guide edit.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^Saved as version 3\./)).toBeInTheDocument();
+    expect(study.current().revision).toBe(3);
+    expect(study.current().protocol.researchQuestion).toBe('How do secondary teachers verify AI lesson drafts?');
+    expect(study.current().protocol.guide.find((item) => item.kind === 'question')).toMatchObject({
+      text: 'How do you verify AI lesson drafts before class?',
+    });
+    secondVisit.unmount();
+
+    // 2. If a teammate edits the interview slice itself while Ana is away, returning preserves her draft against v3's baseSlice so Save surfaces the diff rather than silently clobbering.
+    const thirdVisit = open({ study, drafts });
+    openStage('Participant consent and ending');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Contact' }), { target: { value: 'ana.draft@uni.edu' } });
+    thirdVisit.unmount();
+
+    const v3 = study.current();
+    await study.portFor(BEN).saveRevision({
+      studyId: STUDY_ID,
+      expectedRevision: 3,
+      protocol: { ...v3.protocol, researcherContact: 'ben.saved@uni.edu' },
+      idempotencyKey: 'ben-contact-v4',
+    });
+    expect(study.current().revision).toBe(4);
+
+    open({ study, drafts });
+    expect(screen.getByText(/Restored your unsaved changes/)).toBeInTheDocument();
+    openStage('Participant consent and ending');
+    expect(screen.getByRole('textbox', { name: 'Contact' })).toHaveValue('ana.draft@uni.edu');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('region', { name: /^Ben Okafor saved version 4 while you were editing/ })).toBeInTheDocument();
+  });
+
+  it('focuses #interviewer-model-id on Show me when an unlisted custom interviewer model is invalid while ModelPicker is open, and restores focus to Change on Done', async () => {
+    open();
+    openStage('Live AI interviewer');
+
+    fireEvent.click(within(interviewerStage()).getByRole('button', { name: 'Change, interviewer model' }));
+    fireEvent.click(within(interviewerStage()).getByRole('radio', { name: 'A model not listed' }));
+    const modelIdInput = within(interviewerStage()).getByRole('textbox', { name: 'Model identifier' });
+    expect(modelIdInput).toHaveAttribute('id', 'interviewer-model-id');
+    fireEvent.change(modelIdInput, { target: { value: '' } });
+
+    // Leave ModelPicker open (#interviewer-model-change is unmounted) and click Save -> Show me focuses #interviewer-model-id!
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(document.activeElement).toBe(modelIdInput);
+
+    // Clicking Done on ModelPicker restores focus synchronously to #interviewer-model-change (Law 14).
+    fireEvent.click(within(interviewerStage()).getByRole('button', { name: 'Done' }));
+    const changeBtn = within(interviewerStage()).getByRole('button', { name: 'Change, interviewer model' });
+    expect(changeBtn).toHaveAttribute('id', 'interviewer-model-change');
+    expect(document.activeElement).toBe(changeBtn);
+
+    // With Stage 3 settled and ModelPicker closed, Show me reopens Stage 3 and focuses #interviewer-model-change.
+    closeStage('Live AI interviewer');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/^1 part of this protocol can.t be saved as written\.$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(interviewerStage()).toHaveAttribute('data-stage', 'open');
+    expect(document.activeElement).toBe(within(interviewerStage()).getByRole('button', { name: 'Change, interviewer model' }));
   });
 });

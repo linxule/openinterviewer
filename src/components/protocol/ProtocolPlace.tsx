@@ -8,7 +8,6 @@ import {
   Notice,
   QUIET_LINK,
   StudyFrame,
-  VersionLine,
   studyGround,
   useFocusNext,
   type StudyFrameProps,
@@ -25,11 +24,22 @@ import {
 import type { Protocol, StudyRevision } from '@/lib/protocol/types';
 import { validateProtocol, type ProtocolProblem } from '@/lib/protocol/validate';
 import { isSafeExternalStimulusUrl } from '@/lib/stimulus/bridge';
-import { clearDraft, readDraft, readUsedOffers, tabStorage, writeDraft, writeUsedOffers, type DraftKey, type SentenceOffer } from './draftStore';
+import {
+  clearDraft,
+  clearSavedTabDrafts,
+  readDraft,
+  readLatestTabDraft,
+  readUsedOffers,
+  tabStorage,
+  writeDraft,
+  writeUsedOffers,
+  type DraftKey,
+  type SentenceOffer,
+} from './draftStore';
 import { PracticeInterview } from './PracticeInterview';
 import { requestPracticeSpeech, requestPracticeTurn, type RequestPracticeSpeech, type RequestPracticeTurn } from './practiceApi';
 import { ProtocolDocument, useDocumentState, type ConsentRow, type DocumentState, type StageId } from './ProtocolDocument';
-import type { Change } from './sections';
+import { FramingContext, type Change } from './sections';
 import {
   fetchStudyStimulus,
   uploadStudyStimulus,
@@ -40,7 +50,7 @@ import {
 import { htmlSourceAfterUpload, stimulusUploadErrorWords } from './StimulusSection';
 import type { ProtocolPort, SaveReply, StudyFound } from './store';
 import { S } from './strings';
-import { nameOf, savedBy } from './versions/people';
+import { savedBy } from './versions/people';
 import { SavedElsewhere } from './versions/SavedElsewhere';
 import { VersionsSection } from './versions/VersionsSection';
 import { VersionView } from './versions/VersionView';
@@ -136,6 +146,17 @@ function findListEditor(list: string, index: number): HTMLElement | null {
   return row?.querySelector<HTMLElement>('[data-focus="field"] input, [data-focus="field"] textarea, [data-focus="field"] select')
     ?? row?.querySelector<HTMLElement>('[data-focus="row"]')
     ?? null;
+}
+
+function findFieldTarget(id: string): HTMLElement | null {
+  if (id === 'interviewer-model-change') {
+    return (
+      document.getElementById('interviewer-model-id')
+      ?? document.getElementById('interviewer-model-change')
+      ?? document.getElementById('interviewer-heading')
+    );
+  }
+  return document.getElementById(id);
 }
 
 type ProblemDestination = {
@@ -253,18 +274,19 @@ function Place({
   const headerTryRef = useRef<HTMLButtonElement>(null);
   const stageTryRef = useRef<HTMLButtonElement>(null);
   const focusTarget = useFocusNext<{ kind: 'field'; id: string } | { kind: 'list'; list: string; index: number }>((target) =>
-    target.kind === 'field' ? document.getElementById(target.id) : findListEditor(target.list, target.index),
+    target.kind === 'field' ? findFieldTarget(target.id) : findListEditor(target.list, target.index),
   );
   const focusTry = useFocusNext<'header' | 'stage'>((origin) =>
     origin === 'stage' ? (stageTryRef.current ?? headerTryRef.current) : headerTryRef.current,
   );
   const tryOriginRef = useRef<'header' | 'stage'>('header');
   const [storage] = useState(() => (drafts === undefined ? tabStorage() : drafts));
-  // `by` is who saved the base version, named by the reply that carried it.
-  const [base, setBase] = useState<{ number: number; protocol: Protocol; revision: StudyRevision | null; by: string | null }>(() =>
+  const [base, setBase] = useState<{ number: number; protocol: Protocol }>(() =>
     start.status === 'found'
-      ? { number: start.current.revision, protocol: start.current.protocol, revision: start.current, by: savedBy(start.current.createdBy, start.people) }
-      : { number: 0, protocol: start.protocol, revision: null, by: null });
+      ? { number: start.current.revision, protocol: start.current.protocol }
+      : { number: 0, protocol: start.protocol });
+  const latestServerProtocolRef = useRef<Protocol | null>(start.status === 'found' ? start.current.protocol : null);
+  const latestServerRevisionRef = useRef<number>(start.status === 'found' ? start.current.revision : 0);
   const [draft, setDraft] = useState<Protocol>(base.protocol);
   const draftRef = useRef(draft);
   const draftEditSeq = useRef(0);
@@ -308,36 +330,114 @@ function Place({
   const pendingCreatedRefresh = useRef(false);
   const noticeRef = useRef<HTMLDivElement>(null);
   const restoredFor = useRef<string | null>(null);
+  const skipNextPersistClearRef = useRef(false);
 
   const studyStored = base.number > 0;
   const draftKey = useMemo<DraftKey>(() => ({ personId: person.id, studyId, startingVersion: base.number }), [person.id, studyId, base.number]);
+  const baseSlice = useMemo(
+    () => (studyStored ? extractInterviewProtocol(base.protocol) : undefined),
+    [base.protocol, studyStored],
+  );
   const dirty = !sameEditableDraft(draft, base.protocol, studyStored);
 
-  // Restore this person's interview-protocol draft from this starting version, in this tab, once the role is known to edit.
+  // Restore this person's interview-protocol draft in this tab once the role is known to edit,
+  // rebasing seamlessly when an orthogonal slice (Overview framing or Analysis protocol) bumped the revision.
   useEffect(() => {
     if (!canEdit) return;
     const name = `${draftKey.personId}:${draftKey.studyId}:${draftKey.startingVersion}`;
     if (restoredFor.current === name) return;
     restoredFor.current = name;
     setUsedOffers(readUsedOffers(person.id, studyId));
-    const stored = readDraft(storage, draftKey);
-    if (!stored) return;
-    const restored = studyStored
-      ? applyInterviewProtocol(base.protocol, extractInterviewProtocol(stored.protocol))
-      : stored.protocol;
-    if (!sameEditableDraft(restored, base.protocol, studyStored)) {
-      setDraft(restored);
-      setKept(true);
-      setNotice({ kind: 'restored', at: stored.at });
+    const exact = readDraft(storage, draftKey);
+    if (exact) {
+      const restored = studyStored
+        ? applyInterviewProtocol(base.protocol, extractInterviewProtocol(exact.protocol))
+        : exact.protocol;
+      if (!sameEditableDraft(restored, base.protocol, studyStored)) {
+        skipNextPersistClearRef.current = true;
+        setDraft(restored);
+        setKept(true);
+        setNotice({ kind: 'restored', at: exact.at });
+      }
+      return;
     }
-  }, [canEdit, draftKey, base.protocol, person.id, studyId, storage, studyStored]);
+
+    if (!studyStored) return;
+    const prior = readLatestTabDraft(storage, person.id, studyId);
+    if (!prior || prior.startingVersion === base.number || !prior.baseSlice) return;
+
+    const currentSlice = extractInterviewProtocol(base.protocol);
+    const rebased = applyInterviewProtocol(base.protocol, extractInterviewProtocol(prior.protocol));
+    if (sameInterviewProtocol(prior.baseSlice, currentSlice)) {
+      clearSavedTabDrafts(storage, person.id, studyId);
+      if (!sameEditableDraft(rebased, base.protocol, true)) {
+        skipNextPersistClearRef.current = true;
+        const storedOk = writeDraft(storage, draftKey, rebased, prior.at, currentSlice);
+        setDraft(rebased);
+        setKept(storedOk);
+        setNotice({ kind: 'restored', at: prior.at });
+      }
+      return;
+    }
+
+    // The interview slice itself changed while away: keep the draft against its original baseSlice so Save surfaces the diff.
+    const pinnedBaseProtocol = applyInterviewProtocol(base.protocol, prior.baseSlice);
+    if (!sameEditableDraft(rebased, pinnedBaseProtocol, true)) {
+      restoredFor.current = `${person.id}:${studyId}:${prior.startingVersion}`;
+      skipNextPersistClearRef.current = true;
+      setBase({ number: prior.startingVersion, protocol: pinnedBaseProtocol });
+      setDraft(rebased);
+      setKept(true);
+      setNotice({ kind: 'restored', at: prior.at });
+    } else {
+      clearSavedTabDrafts(storage, person.id, studyId);
+    }
+  }, [canEdit, draftKey, base.number, base.protocol, person.id, studyId, storage, studyStored]);
+
+  // If StudyProvider finishes an async refresh from another place (e.g. Overview framing save) while mounted,
+  // rebase non-conflicting non-interview fields onto the new revision without losing edits.
+  useEffect(() => {
+    if (start.status !== 'found') return;
+    latestServerProtocolRef.current = start.current.protocol;
+    latestServerRevisionRef.current = start.current.revision;
+    if (busyRef.current || base.number <= 0 || start.current.revision <= base.number) return;
+    const incomingSlice = extractInterviewProtocol(start.current.protocol);
+    if (!sameInterviewProtocol(incomingSlice, extractInterviewProtocol(base.protocol))) return;
+    const rebased = applyInterviewProtocol(start.current.protocol, extractInterviewProtocol(draftRef.current));
+    const nextTag = `${person.id}:${studyId}:${start.current.revision}`;
+    restoredFor.current = nextTag;
+    setBase({ number: start.current.revision, protocol: start.current.protocol });
+    setDraft(rebased);
+    if (canEdit) {
+      if (!sameEditableDraft(rebased, start.current.protocol, true)) {
+        setKept(
+          writeDraft(
+            storage,
+            { personId: person.id, studyId, startingVersion: start.current.revision },
+            rebased,
+            Date.now(),
+            incomingSlice,
+          ),
+        );
+      } else {
+        clearSavedTabDrafts(storage, person.id, studyId);
+        setKept(null);
+      }
+    }
+  }, [base.number, base.protocol, canEdit, person.id, start, storage, studyId]);
 
   // Keep the draft while it differs from the version it started from. It is promised only once written.
   useEffect(() => {
-    if (!canEdit || restoredFor.current === null) return;
-    if (dirty) setKept(writeDraft(storage, draftKey, draft, Date.now()));
+    const tag = `${draftKey.personId}:${draftKey.studyId}:${draftKey.startingVersion}`;
+    if (!canEdit || restoredFor.current !== tag) return;
+    if (skipNextPersistClearRef.current && !dirty) {
+      skipNextPersistClearRef.current = false;
+      return;
+    }
+    skipNextPersistClearRef.current = false;
+    if (dirty) setKept(writeDraft(storage, draftKey, draft, Date.now(), baseSlice));
     else { clearDraft(storage, draftKey); setKept(null); }
-  }, [canEdit, dirty, draft, draftKey, storage]);
+  }, [baseSlice, canEdit, dirty, draft, draftKey, storage]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -393,7 +493,7 @@ function Place({
     } else if (willRender) {
       focusTarget({ kind: 'field', id: target.field });
     } else {
-      document.getElementById(target.field)?.focus();
+      findFieldTarget(target.field)?.focus();
     }
   };
 
@@ -404,7 +504,18 @@ function Place({
     attempt.current = null;
     setDraftResetEpoch((n) => n + 1);
     clearDraft(storage, draftKey);
-    setDraft(base.protocol);
+    if (studyStored) clearSavedTabDrafts(storage, person.id, studyId);
+    const serverProtocol = studyStored && latestServerRevisionRef.current > base.number && latestServerProtocolRef.current
+      ? latestServerProtocolRef.current
+      : base.protocol;
+    const serverRevision = studyStored && latestServerRevisionRef.current > base.number
+      ? latestServerRevisionRef.current
+      : base.number;
+    restoredFor.current = `${person.id}:${studyId}:${serverRevision}`;
+    if (serverRevision !== base.number) {
+      setBase({ number: serverRevision, protocol: serverProtocol });
+    }
+    setDraft(serverProtocol);
     setNotice(null);
     setKept(null);
     documentState.setActive(null);
@@ -420,34 +531,35 @@ function Place({
     protocol: Protocol,
     alsoClearStartingVersion?: number,
     preserveDraftIfEditedAfter?: number,
-    serverRevision?: StudyRevision,
-    serverPeople?: Person[],
   ) => {
     if (protocol.stimulus?.source.kind === 'html') {
       storedStimulusIds.current.add(protocol.stimulus.source.stimulusId);
     }
     pendingCreatedRefresh.current = false;
+    latestServerProtocolRef.current = protocol;
+    latestServerRevisionRef.current = number;
     clearDraft(storage, draftKey);
+    clearSavedTabDrafts(storage, person.id, studyId);
     if (alsoClearStartingVersion !== undefined && alsoClearStartingVersion !== draftKey.startingVersion) {
       clearDraft(storage, { personId: person.id, studyId, startingVersion: alsoClearStartingVersion });
     }
     restoredFor.current = `${person.id}:${studyId}:${number}`;
-    const revision: StudyRevision = serverRevision ?? {
-      studyId,
-      revision: number,
-      createdAt: Date.now(),
-      createdBy: { by: person.id },
-      protocol,
-    };
-    const by = serverRevision && serverPeople ? savedBy(serverRevision.createdBy, serverPeople) : nameOf(person);
     const editedInFlight = preserveDraftIfEditedAfter !== undefined && draftEditSeq.current !== preserveDraftIfEditedAfter;
-    setBase({ number, protocol, revision, by });
+    setBase({ number, protocol });
     setNotice(null);
     if (editedInFlight) {
       const rebasedDraft = applyInterviewProtocol(protocol, extractInterviewProtocol(draftRef.current));
       setDraft(rebasedDraft);
       if (!sameEditableDraft(rebasedDraft, protocol, true)) {
-        setKept(writeDraft(storage, { personId: person.id, studyId, startingVersion: number }, rebasedDraft, Date.now()));
+        setKept(
+          writeDraft(
+            storage,
+            { personId: person.id, studyId, startingVersion: number },
+            rebasedDraft,
+            Date.now(),
+            extractInterviewProtocol(protocol),
+          ),
+        );
       } else {
         setKept(null);
       }
@@ -527,14 +639,9 @@ function Place({
         attempt.current = null;
         clearDraft(storage, draftKey);
         restoredFor.current = `${person.id}:${studyId}:${reply.revision}`;
-        const initialRevision: StudyRevision = {
-          studyId,
-          revision: reply.revision,
-          createdAt: Date.now(),
-          createdBy: { by: person.id },
-          protocol: initialProtocol,
-        };
-        setBase({ number: reply.revision, protocol: initialProtocol, revision: initialRevision, by: nameOf(person) });
+        latestServerProtocolRef.current = initialProtocol;
+        latestServerRevisionRef.current = reply.revision;
+        setBase({ number: reply.revision, protocol: initialProtocol });
         pendingCreatedRefresh.current = true;
         currentRevisionNumber = reply.revision;
         currentBaseProtocol = initialProtocol;
@@ -646,8 +753,6 @@ function Place({
           committedProtocol,
           currentRevisionNumber,
           editSeqAtStart,
-          committedRevision,
-          committedRevision ? reply.people : undefined,
         );
       } else if (reply.status === 'stale') {
         setNotice({ kind: 'stale', current: reply.current, people: reply.people });
@@ -678,6 +783,8 @@ function Place({
         return;
       }
       const { current, people } = reply;
+      latestServerProtocolRef.current = current.protocol;
+      latestServerRevisionRef.current = current.revision;
       if (current.revision === base.number) {
         setNotice({ kind: 'not-saved' });
         return;
@@ -685,7 +792,7 @@ function Place({
       const currentSlice = extractInterviewProtocol(current.protocol);
       if (attempted && sameInterviewProtocol(currentSlice, attempted.interviewSlice)) {
         attempt.current = null;
-        savedAs(current.revision, current.protocol, undefined, attempted.editSeq, current, people);
+        savedAs(current.revision, current.protocol, undefined, attempted.editSeq);
         return;
       }
       const candidate = base.number > 0
@@ -693,23 +800,30 @@ function Place({
         : draftRef.current;
       const checked = validateProtocol(candidate);
       if (!attempted && checked.ok && sameInterviewProtocol(currentSlice, extractInterviewProtocol(checked.protocol))) {
-        savedAs(current.revision, current.protocol, undefined, editSeqAtStart, current, people);
+        savedAs(current.revision, current.protocol, undefined, editSeqAtStart);
         return;
       }
       if (base.number > 0 && sameInterviewProtocol(currentSlice, extractInterviewProtocol(base.protocol))) {
         // Another slice (framing or analysis) advanced the revision without touching the interview protocol.
         const rebased = applyInterviewProtocol(current.protocol, extractInterviewProtocol(draftRef.current));
         clearDraft(storage, draftKey);
+        clearSavedTabDrafts(storage, person.id, studyId);
         restoredFor.current = `${person.id}:${studyId}:${current.revision}`;
         setBase({
           number: current.revision,
           protocol: current.protocol,
-          revision: current,
-          by: savedBy(current.createdBy, people),
         });
         setDraft(rebased);
         if (!sameEditableDraft(rebased, current.protocol, true)) {
-          setKept(writeDraft(storage, { personId: person.id, studyId, startingVersion: current.revision }, rebased, Date.now()));
+          setKept(
+            writeDraft(
+              storage,
+              { personId: person.id, studyId, startingVersion: current.revision },
+              rebased,
+              Date.now(),
+              currentSlice,
+            ),
+          );
         } else {
           setKept(null);
         }
@@ -725,7 +839,7 @@ function Place({
     }
   };
 
-  const takeSaved = (current: StudyRevision, people: Person[]) => {
+  const takeSaved = (current: StudyRevision) => {
     if (busyRef.current) return;
     requestSeq.current += 1;
     draftEditSeq.current += 1;
@@ -735,9 +849,12 @@ function Place({
       storedStimulusIds.current.add(current.protocol.stimulus.source.stimulusId);
     }
     pendingCreatedRefresh.current = false;
+    latestServerProtocolRef.current = current.protocol;
+    latestServerRevisionRef.current = current.revision;
     clearDraft(storage, draftKey);
+    clearSavedTabDrafts(storage, person.id, studyId);
     restoredFor.current = `${person.id}:${studyId}:${current.revision}`;
-    setBase({ number: current.revision, protocol: current.protocol, revision: current, by: savedBy(current.createdBy, people) });
+    setBase({ number: current.revision, protocol: current.protocol });
     setDraft(current.protocol);
     setNotice(null);
     setKept(null);
@@ -760,7 +877,6 @@ function Place({
   const shownGround = studyGround(studyId, base.protocol.ground ?? frame.ground);
 
   const staleBase = notice?.kind === 'stale' ? notice.current.protocol : undefined;
-  const { by } = base;
   const showActionBar = canEdit && (base.number === 0 || dirty || saving || savedMessage !== null);
   const status = !dirty
     ? null
@@ -823,18 +939,21 @@ function Place({
         />
       ) : (
         <div>
+          <FramingContext
+            studyId={studyId}
+            studyStored={studyStored}
+            draft={draft}
+            canEdit={canEdit}
+          />
+
           {notice?.kind === 'stale' ? (
-            <p className="font-sans text-meta text-ink-700">{S.version.startedFrom(base.number)}</p>
-          ) : base.number > 1 && base.revision && by !== null ? (
-            <VersionLine version={base.number} by={by} at={base.revision.createdAt} />
-          ) : base.number > 1 && base.revision ? (
-            <p className="font-sans text-meta text-ink-500">{S.versions.row(base.number)}</p>
+            <p className="mt-4 font-sans text-meta text-ink-700">{S.version.startedFrom(base.number)}</p>
           ) : !studyStored && !frame.unsaved ? (
-            <p className="font-sans text-meta text-ink-500">{S.version.notSaved}</p>
+            <p className="mt-4 font-sans text-meta text-ink-500">{S.version.notSaved}</p>
           ) : null}
 
           {notice ? (
-            <div ref={noticeRef} tabIndex={-1} className="mt-6">
+            <div ref={noticeRef} tabIndex={-1} className="mt-6 max-w-[44rem]">
               <PlaceNotice
                 notice={notice}
                 draft={draft}
@@ -851,7 +970,7 @@ function Place({
             </div>
           ) : null}
 
-          <div className="mt-8 space-y-10">
+          <div className="mt-10 space-y-10">
             <ProtocolDocument
               studyId={studyId}
               studyStored={studyStored}
@@ -903,7 +1022,7 @@ function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRe
   onDiscard: () => void;
   onCheck: () => void;
   onRetry: () => void;
-  onUseSaved: (current: StudyRevision, people: Person[]) => void;
+  onUseSaved: (current: StudyRevision) => void;
   onSaveMine: () => void;
   saving: boolean;
   checking: boolean;
@@ -957,7 +1076,7 @@ function PlaceNotice({ notice, draft, personId, onShow, onDiscard, onCheck, onRe
           by={by === 'upgrade' ? null : by}
           self={self}
           draft={draft}
-          onUseSaved={() => onUseSaved(current, people)}
+          onUseSaved={() => onUseSaved(current)}
           onSaveMine={onSaveMine}
           saving={saving || checking}
         />
