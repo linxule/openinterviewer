@@ -3,7 +3,7 @@
 // Every part with synthetic content, then three composed screens. The names,
 // studies and words are invented.
 
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import {
   ActionBar,
   AnswerChoice,
@@ -48,6 +48,7 @@ import {
   RegisterRow,
   ResearcherScope,
   Section,
+  Stage,
   Sheet,
   StudyFrame,
   STUDY_STATE_WORDS,
@@ -55,6 +56,7 @@ import {
   StudyRow,
   Transcript,
   Turn,
+  useFocusNext,
   Verbatim,
   VersionLine,
   Wordmark,
@@ -472,6 +474,10 @@ function Parts() {
           <SectionDemo />
         </Part>
 
+        <Part wide name="Stage" use="A progressive stage on a single protocol sheet: open with its live preview beside it while edited, settled into the researcher’s own choices when closed. Continue hands focus synchronously to the next stage’s heading; no boxes, hairlines or progress dots.">
+          <StageDemo />
+        </Part>
+
         <Part name="Notice" use="One per screen, for the thing that stops the person, with what they can do.">
           <div className="max-w-measure space-y-4">
             <Notice actions={<><Button>Use saved version</Button><Button variant="primary">Save my draft as the next version</Button></>}>
@@ -610,6 +616,113 @@ function SectionDemo() {
   )
 }
 
+const SPECIMEN_CODES = [
+  ['Origin of use', 'How an AI tool first entered the teacher’s classroom or marking workflow.'],
+  ['Trust in colleagues', 'Checking a tool against a peer’s judgement before relying on it.'],
+  ['Time pressure', 'Workload or turnaround pressure cited as the reason for trying the tool.'],
+] as const
+
+function StageDemo() {
+  const [openStage, setOpenStage] = useState<1 | 2 | 3 | null>(1)
+  const [focusText, setFocusText] = useState('Attend to how teachers verify AI output with colleagues before trusting it.')
+  const [noteLanguage, setNoteLanguage] = useState<'en' | 'fr'>('en')
+  const [model, setModel] = useState<'neon' | 'sonnet'>('neon')
+  const stageRefs = useRef<Record<1 | 2 | 3, HTMLHeadingElement | null>>({ 1: null, 2: null, 3: null })
+  const focusStage = useFocusNext<1 | 2 | 3>((stage) => stageRefs.current[stage])
+
+  const advanceTo = (stage: 1 | 2 | 3) => {
+    focusStage(stage)
+    setOpenStage(stage)
+  }
+
+  return (
+    <div>
+      <Stage
+        id="specimen-stage-focus"
+        step={1}
+        title="Reading focus and output language"
+        intro="What a model attends to when reading one interview, and the language it writes its notes in."
+        open={openStage === 1}
+        onOpen={() => setOpenStage(1)}
+        onClose={() => setOpenStage(null)}
+        onContinue={() => advanceTo(2)}
+        headingRef={(node) => {
+          stageRefs.current[1] = node
+        }}
+        summary={<Facts items={[noteLanguage === 'fr' ? 'Notes in French' : 'Notes in English', focusText]} />}
+        aside={
+          <Ground ground={CLASSROOM} tone="wash" className="space-y-2 p-5 font-sans">
+            <Label>Analysis protocol preview</Label>
+            <p className="text-body text-ink-900">{focusText}</p>
+            <p><Facts items={[noteLanguage === 'fr' ? 'Notes in French' : 'Notes in English', `${SPECIMEN_CODES.length} codes`]} /></p>
+          </Ground>
+        }
+      >
+        <Field label="Reading focus">
+          <textarea rows={2} value={focusText} onChange={(event) => setFocusText(event.target.value)} />
+        </Field>
+        <Choice
+          legend="Output language"
+          value={noteLanguage}
+          onChange={setNoteLanguage}
+          options={[
+            { value: 'en', label: 'English' },
+            { value: 'fr', label: 'Français', lang: 'fr' },
+          ]}
+        />
+      </Stage>
+
+      <Stage
+        id="specimen-stage-codebook"
+        step={2}
+        title="Codebook"
+        intro="Codes a person or a model can mark passages with."
+        open={openStage === 2}
+        onOpen={() => setOpenStage(2)}
+        onClose={() => setOpenStage(null)}
+        onContinue={() => advanceTo(3)}
+        headingRef={(node) => {
+          stageRefs.current[2] = node
+        }}
+        summary={<Facts items={[`${SPECIMEN_CODES.length} codes`, SPECIMEN_CODES.map(([name]) => name).join(', ')]} />}
+      >
+        <BlockList label="Codebook (specimen)">
+          {SPECIMEN_CODES.map(([name, definition], index) => (
+            <Block key={name} position={index + 1} count={SPECIMEN_CODES.length} onOpen={noop}>
+              <Code label={name} />
+              <span className="mt-1 block font-sans text-body text-ink-700">{definition}</span>
+            </Block>
+          ))}
+        </BlockList>
+      </Stage>
+
+      <Stage
+        id="specimen-stage-models"
+        step={3}
+        title="Analysis models"
+        intro="Which model reads individual transcripts and compares across interviews."
+        open={openStage === 3}
+        onOpen={() => setOpenStage(3)}
+        onClose={() => setOpenStage(null)}
+        headingRef={(node) => {
+          stageRefs.current[3] = node
+        }}
+        summary={<Facts items={[model === 'neon' ? 'Gemini 4 Neon' : 'Claude Sonnet 5.5']} />}
+      >
+        <Choice
+          legend="Reading and comparison model"
+          value={model}
+          onChange={setModel}
+          options={[
+            { value: 'neon', label: 'Gemini 4 Neon' },
+            { value: 'sonnet', label: 'Claude Sonnet 5.5' },
+          ]}
+        />
+      </Stage>
+    </div>
+  )
+}
+
 function ChoiceDemo() {
   const [value, setValue] = useState<'discard' | 'keep'>('discard')
   return (
@@ -644,8 +757,8 @@ function ProtocolExample() {
   return (
     <StudyFrame
       {...STUDY}
-      place="protocol"
-      heading="Protocol"
+      place="interview-protocol"
+      heading="Interview protocol"
       role="write"
       state={STUDY_STATE_WORDS.open}
     >

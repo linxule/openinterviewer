@@ -64,7 +64,7 @@ export interface StudyFrameProps<Project extends StudyProject = StudyProject & {
   state?: ReactNode
   /** The place's own actions, beside its heading. */
   actions?: ReactNode
-  /** A new study not stored yet: the Protocol is its only place, and the frame says "Not saved yet". */
+  /** A new study not stored yet: the Interview protocol is its only place, and the frame says "Not saved yet". */
   unsaved?: boolean
   /** The study's colour, when the study holds one. Without it the study gets `studyGround(studyId)`. */
   ground?: Ground
@@ -72,10 +72,10 @@ export interface StudyFrameProps<Project extends StudyProject = StudyProject & {
 }
 
 /**
- * The frame of a study's five places: the project, the study's name (the
+ * The frame of a study's six places: the project, the study's name (the
  * researcher's words, so in serif) opened by the quote in the study's ink,
  * where it stands, and the places as links (they wrap at 375 pixels; a study
- * not saved yet has only the Protocol), all on a block of the study's colour
+ * not saved yet has only the Interview protocol), all on a block of the study's colour
  * that runs to the window's edges, the current place a `segment` whose bar sits where the
  * block meets the white sheet. On the Overview, the study's front, the name is
  * a cover; on the places where people read and write it steps down to a
@@ -107,7 +107,7 @@ export function StudyFrame({
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  const places = unsaved ? PLACES.filter((item) => item.id === 'protocol') : PLACES
+  const places = unsaved ? PLACES.filter((item) => item.id === 'interview-protocol') : PLACES
   const currentPlaceLabel = PLACES.find((item) => item.id === place)?.label
   const echoHeading = !actions && heading === currentPlaceLabel
   const standing = unsaved ? (state ?? STUDY_STATE_WORDS.unsaved) : state
