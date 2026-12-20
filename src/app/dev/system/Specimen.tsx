@@ -36,6 +36,7 @@ import {
   Mark,
   MarkNote,
   Memo,
+  ModelEffortField,
   ThemeChoice,
   Notice,
   Outcome,
@@ -63,8 +64,11 @@ import {
   QuoteMark,
   GroundChoice,
   studyGround,
+  type EffortOptionItem,
   type GroundName,
+  type ModelProviderGroup,
 } from '@/components/ui'
+import type { AIProviderType } from '@/types'
 
 const DAY = 86_400_000
 const NOW = Date.UTC(2026, 11, 2, 15, 20)
@@ -474,7 +478,11 @@ function Parts() {
           <SectionDemo />
         </Part>
 
-        <Part wide name="Stage" use="A progressive stage on a single protocol sheet: open with its live preview beside it while edited, settled into the researcher’s own choices when closed. Continue hands focus synchronously to the next stage’s heading; no boxes, hairlines or progress dots.">
+        <Part name="ModelEffortField" use="Direct one-row choice of a model and its thinking effort, with inline Service and mono Model identifier fields when Custom model ID is chosen, and read-only prose and facts for a reader.">
+          <ModelEffortFieldDemo />
+        </Part>
+
+        <Part wide name="Stage" use="A progressive stage on a single protocol sheet: open with its live preview beside it while edited, settled into the researcher’s own choices when closed (with Changed beside a settled stage holding unsaved edits, and Escape settling the open stage). Continue hands focus synchronously to the next stage’s heading; no boxes, hairlines or progress dots.">
           <StageDemo />
         </Part>
 
@@ -622,11 +630,109 @@ const SPECIMEN_CODES = [
   ['Time pressure', 'Workload or turnaround pressure cited as the reason for trying the tool.'],
 ] as const
 
+type SpecimenEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+const SPECIMEN_MODEL_GROUPS: readonly ModelProviderGroup[] = [
+  {
+    provider: 'gemini',
+    label: 'Google Gemini',
+    models: [
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', desc: 'Fastest Gemini 4 model' },
+      { id: 'gemini-4-neon', label: 'Gemini 4 Neon', desc: 'Balanced Gemini 4 capability and speed' },
+    ],
+  },
+  {
+    provider: 'claude',
+    label: 'Anthropic Claude',
+    models: [
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', desc: 'Balanced capability and speed' },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', desc: 'Highest capability' },
+    ],
+  },
+  {
+    provider: 'openai',
+    label: 'OpenAI',
+    models: [
+      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', desc: 'Newest balanced quality and cost' },
+    ],
+  },
+]
+
+const SPECIMEN_EFFORTS: readonly EffortOptionItem<SpecimenEffort>[] = [
+  { value: 'none', label: 'None' },
+  { value: 'minimal', label: 'Minimal' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
+  { value: 'xhigh', label: 'XHigh' },
+  { value: 'max', label: 'Max' },
+]
+
+const SPECIMEN_DEFAULT_MODELS: Record<AIProviderType, string> = {
+  gemini: 'gemini-4-neon',
+  claude: 'claude-sonnet-5-5',
+  openai: 'gpt-6.2-sol',
+  openrouter: 'openai/gpt-6.2-sol',
+}
+
+function specimenModelSummary(provider: AIProviderType, model: string, effort: SpecimenEffort): string[] {
+  const group = SPECIMEN_MODEL_GROUPS.find((entry) => entry.provider === provider)
+  const listed = group?.models.find((entry) => entry.id === model)
+  const effortLabel = SPECIMEN_EFFORTS.find((entry) => entry.value === effort)?.label ?? effort
+  return [listed?.label ?? model, `Thinking: ${effortLabel}`]
+}
+
+function ModelEffortFieldDemo() {
+  const [choice, setChoice] = useState<{ provider: AIProviderType; model: string }>({
+    provider: 'gemini',
+    model: 'gemini-4-neon',
+  })
+  const [effort, setEffort] = useState<SpecimenEffort>('low')
+
+  return (
+    <div className="max-w-[44rem] space-y-6">
+      <ModelEffortField
+        idPrefix="specimen-interviewer"
+        modelLabel="Interviewer model"
+        effortLabel="Thinking"
+        provider={choice.provider}
+        model={choice.model}
+        effort={effort}
+        groups={SPECIMEN_MODEL_GROUPS}
+        efforts={SPECIMEN_EFFORTS}
+        defaultModelForProvider={(nextProvider) => SPECIMEN_DEFAULT_MODELS[nextProvider]}
+        onModelChange={setChoice}
+        onEffortChange={setEffort}
+      />
+      <ModelEffortField
+        idPrefix="specimen-interviewer-reader"
+        modelLabel="Reader view"
+        effortLabel="Thinking"
+        provider={choice.provider}
+        model={choice.model}
+        effort={effort}
+        groups={SPECIMEN_MODEL_GROUPS}
+        efforts={SPECIMEN_EFFORTS}
+        canEdit={false}
+        unlistedLabel="Unlisted model"
+        onModelChange={noop}
+        onEffortChange={noop}
+      />
+    </div>
+  )
+}
+
+const INITIAL_SPECIMEN_FOCUS = 'Attend to how teachers verify AI output with colleagues before trusting it.'
+
 function StageDemo() {
   const [openStage, setOpenStage] = useState<1 | 2 | 3 | null>(1)
-  const [focusText, setFocusText] = useState('Attend to how teachers verify AI output with colleagues before trusting it.')
+  const [focusText, setFocusText] = useState(INITIAL_SPECIMEN_FOCUS)
   const [noteLanguage, setNoteLanguage] = useState<'en' | 'fr'>('en')
-  const [model, setModel] = useState<'neon' | 'sonnet'>('neon')
+  const [modelChoice, setModelChoice] = useState<{ provider: AIProviderType; model: string }>({
+    provider: 'gemini',
+    model: 'gemini-4-neon',
+  })
+  const [effort, setEffort] = useState<SpecimenEffort>('medium')
   const stageRefs = useRef<Record<1 | 2 | 3, HTMLHeadingElement | null>>({ 1: null, 2: null, 3: null })
   const focusStage = useFocusNext<1 | 2 | 3>((stage) => stageRefs.current[stage])
 
@@ -643,6 +749,7 @@ function StageDemo() {
         title="Reading focus and output language"
         intro="What a model attends to when reading one interview, and the language it writes its notes in."
         open={openStage === 1}
+        dirty={focusText !== INITIAL_SPECIMEN_FOCUS || noteLanguage !== 'en'}
         onOpen={() => setOpenStage(1)}
         onClose={() => setOpenStage(null)}
         onContinue={() => advanceTo(2)}
@@ -678,6 +785,7 @@ function StageDemo() {
         title="Codebook"
         intro="Codes a person or a model can mark passages with."
         open={openStage === 2}
+        dirty
         onOpen={() => setOpenStage(2)}
         onClose={() => setOpenStage(null)}
         onContinue={() => advanceTo(3)}
@@ -702,21 +810,26 @@ function StageDemo() {
         title="Analysis models"
         intro="Which model reads individual transcripts and compares across interviews."
         open={openStage === 3}
+        dirty={modelChoice.provider !== 'gemini' || modelChoice.model !== 'gemini-4-neon' || effort !== 'medium'}
         onOpen={() => setOpenStage(3)}
         onClose={() => setOpenStage(null)}
         headingRef={(node) => {
           stageRefs.current[3] = node
         }}
-        summary={<Facts items={[model === 'neon' ? 'Gemini 4 Neon' : 'Claude Sonnet 5.5']} />}
+        summary={<Facts items={specimenModelSummary(modelChoice.provider, modelChoice.model, effort)} />}
       >
-        <Choice
-          legend="Reading and comparison model"
-          value={model}
-          onChange={setModel}
-          options={[
-            { value: 'neon', label: 'Gemini 4 Neon' },
-            { value: 'sonnet', label: 'Claude Sonnet 5.5' },
-          ]}
+        <ModelEffortField
+          idPrefix="specimen-stage-analysis"
+          modelLabel="Reading and comparison model"
+          effortLabel="Thinking"
+          provider={modelChoice.provider}
+          model={modelChoice.model}
+          effort={effort}
+          groups={SPECIMEN_MODEL_GROUPS}
+          efforts={SPECIMEN_EFFORTS}
+          defaultModelForProvider={(nextProvider) => SPECIMEN_DEFAULT_MODELS[nextProvider]}
+          onModelChange={setModelChoice}
+          onEffortChange={setEffort}
         />
       </Stage>
     </div>
