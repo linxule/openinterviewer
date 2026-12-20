@@ -1,7 +1,7 @@
 import { utf8Bytes } from '@/lib/byteSize';
 import { MAX_ANSWER_CHARS, MAX_IMPORTED_TRANSCRIPT_CHARS } from '@/lib/conversation/types';
 import { INTERVIEW_LANGUAGES, isInterviewLanguage, type InterviewLanguage } from '@/lib/i18n/languages';
-import { MAX_DOCX_BYTES, parseDocxTranscript } from '@/lib/import/docx';
+import { extractDocxTranscript, MAX_DOCX_BYTES } from '@/lib/import/docx';
 import {
   MAX_SOURCE_LABEL_CHARS,
   mergeImportedSegments,
@@ -34,6 +34,8 @@ import type { OperationCallOptions } from './sandbox';
 import { isRecord } from './values';
 
 export const MAX_BATCH_IMPORT_ITEMS = 50;
+/** Maximum aggregate uncompressed `.docx` XML bytes across all items in one batch (16 MiB). */
+export const MAX_BATCH_DOCX_XML_BYTES = 16 * 1024 * 1024;
 
 const STUDY_ID = /^[A-Za-z0-9-]{1,128}$/;
 const MAX_IMPORT_KEY_CHARS = 256;
@@ -442,6 +444,7 @@ async function validateAndPrepareItem(
   index: number,
   defaultLanguage: unknown,
   seenKeys: Set<string>,
+  docxBudget: { remainingXmlBytes: number },
 ): Promise<{ ok: true; item: PreparedImportItem } | { ok: false; error: ImportBatchItemError }> {
   if (!isRecord(rawItem)) {
     return {
@@ -643,7 +646,33 @@ async function validateAndPrepareItem(
         },
       };
     }
-    parsed = await parseDocxTranscript(decoded.bytes);
+    if (docxBudget.remainingXmlBytes <= 0) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey: safeKey,
+          sourceLabel: explicitSourceLabel,
+          reason: 'invalid-format',
+          error: 'Batch Word document XML exceeds the 16 MiB total uncompressed size limit.',
+        },
+      };
+    }
+    const extracted = await extractDocxTranscript(decoded.bytes, { maxXmlBytes: docxBudget.remainingXmlBytes });
+    if (!extracted.ok) {
+      return {
+        ok: false,
+        error: {
+          index,
+          idempotencyKey: safeKey,
+          sourceLabel: explicitSourceLabel,
+          reason: extracted.reason === 'empty' ? 'empty' : 'invalid-format',
+          error: extracted.error,
+        },
+      };
+    }
+    docxBudget.remainingXmlBytes = Math.max(0, docxBudget.remainingXmlBytes - extracted.xmlByteLength);
+    parsed = extracted.parsed;
   }
   if (!parsed.ok) {
     return {
@@ -795,12 +824,25 @@ export async function importInterviewBatch(
     return { status: 'invalid' };
   }
 
+  const isStopped = () =>
+    Boolean(options?.signal?.aborted || (options?.deadlineAt !== undefined && Date.now() >= options.deadlineAt));
+
   const prepared: PreparedImportItem[] = [];
   const errors: ImportBatchItemError[] = [];
   const seenKeys = new Set<string>();
+  const docxBudget = { remainingXmlBytes: MAX_BATCH_DOCX_XML_BYTES };
 
   for (let index = 0; index < items.length; index += 1) {
-    const result = await validateAndPrepareItem(items[index], index, language, seenKeys);
+    if (isStopped()) {
+      return summarizeBatch(
+        items.map((raw, i) => ({
+          index: i,
+          idempotencyKey: isRecord(raw) ? errorKeyOf(raw.idempotencyKey) : '',
+          status: 'skipped' as const,
+        })),
+      );
+    }
+    const result = await validateAndPrepareItem(items[index], index, language, seenKeys, docxBudget);
     if (result.ok) {
       prepared.push(result.item);
     } else {
@@ -820,7 +862,7 @@ export async function importInterviewBatch(
   };
 
   for (let index = 0; index < prepared.length; index += 1) {
-    if (options?.signal?.aborted || (options?.deadlineAt !== undefined && Date.now() >= options.deadlineAt)) {
+    if (isStopped()) {
       appendSkippedFrom(index);
       break;
     }
