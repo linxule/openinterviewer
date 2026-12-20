@@ -165,9 +165,30 @@ Privacy & Data Flow
 
 // ---------- Helpers & Validation ----------
 
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true });
+const BATCH_HALTING_STATUSES = new Set([
+  'held',
+  'unavailable',
+  'ambiguous',
+  'forbidden',
+  'not-found',
+  'skipped',
+]);
+
+function truncateSurrogateSafe(text, maxChars) {
+  if (text.length <= maxChars) return text;
+  if (maxChars <= 0) return '';
+  let end = maxChars;
+  const lastCode = text.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    end -= 1;
+  }
+  return text.slice(0, end);
+}
+
 function cleanSingleLine(raw, maxChars) {
   if (typeof raw !== 'string') return '';
-  return raw.replace(CONTROL_CHARS_RE, ' ').trim().slice(0, maxChars);
+  return truncateSurrogateSafe(raw.replace(CONTROL_CHARS_RE, ' ').trim(), maxChars).trimEnd();
 }
 
 function isPlainRecord(value) {
@@ -282,7 +303,12 @@ export function parseSpeakerMapSpec(specs) {
           `Conflicting --map roles for speaker "${speaker}": "${mapping[speaker]}" vs "${role}".`,
         );
       }
-      mapping[speaker] = role;
+      Object.defineProperty(mapping, speaker, {
+        value: role,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
   }
   return mapping;
@@ -546,26 +572,59 @@ export async function resolveInputFiles(inputSpecs) {
 
 /**
  * Computes `<stem>.diarized.json` output paths under `outDir`, disambiguating
- * duplicate stems (case-insensitively) as `<stem>-2.diarized.json`, `<stem>-3.diarized.json`, etc.
+ * duplicate stems, resolved input paths, and any `existingPaths` already on disk
+ * (case-insensitively) as `<stem>-2.diarized.json`, `<stem>-3.diarized.json`, etc.
  *
  * @param {string[]} inputPaths
  * @param {string} outDir
+ * @param {{ existingPaths?: Iterable<string> }} [options]
  * @returns {string[]}
  */
-export function assignOutDirPaths(inputPaths, outDir) {
-  const used = new Set();
+export function assignOutDirPaths(inputPaths, outDir, options = {}) {
+  const reserved = new Set();
+  for (const inputPath of inputPaths) {
+    reserved.add(path.resolve(inputPath).toLowerCase());
+  }
+  if (options.existingPaths) {
+    for (const existingPath of options.existingPaths) {
+      reserved.add(path.resolve(existingPath).toLowerCase());
+    }
+  }
   return inputPaths.map((inputPath) => {
     const ext = path.extname(inputPath);
     const stem = path.basename(inputPath, ext) || 'transcript';
     let candidate = `${stem}.diarized.json`;
     let suffix = 2;
-    while (used.has(candidate.toLowerCase())) {
+    while (reserved.has(path.resolve(path.join(outDir, candidate)).toLowerCase())) {
       candidate = `${stem}-${suffix}.diarized.json`;
       suffix += 1;
     }
-    used.add(candidate.toLowerCase());
-    return path.join(outDir, candidate);
+    const targetPath = path.join(outDir, candidate);
+    reserved.add(path.resolve(targetPath).toLowerCase());
+    return targetPath;
   });
+}
+
+async function writeExclusiveOutDirFile(initialPath, content, inputPath) {
+  const outDir = path.dirname(initialPath);
+  const ext = path.extname(inputPath);
+  const stem = path.basename(inputPath, ext) || 'transcript';
+  let targetPath = initialPath;
+  let suffix = 2;
+  for (let attempt = 0; attempt < 10_000; attempt += 1) {
+    try {
+      await writeFile(targetPath, content, { encoding: 'utf8', flag: 'wx' });
+      return targetPath;
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST') {
+        targetPath = path.join(outDir, `${stem}-${suffix}.diarized.json`);
+        suffix += 1;
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error(`Unable to find an unused output filename in "${outDir}" for "${inputPath}".`);
 }
 
 // ---------- Pre-diarized transcript parsing (delegated to src/lib/import/parseTranscript.ts) ----------
@@ -1025,7 +1084,7 @@ export function buildSourceLabel({ customSource, inputPath, fileSourceLabel, tra
   const separator = hasCustom ? ' · ' : ' (';
   const suffix = hasCustom ? '' : ')';
   const maxBaseLen = Math.max(0, MAX_SOURCE_LABEL_CHARS - separator.length - attribution.length - suffix.length);
-  const boundedBase = base.slice(0, maxBaseLen).trimEnd();
+  const boundedBase = truncateSurrogateSafe(base, maxBaseLen).trimEnd();
   if (!boundedBase) return attribution;
   return `${boundedBase}${separator}${attribution}${suffix}`;
 }
@@ -1097,22 +1156,37 @@ export function mapAndMergeSegments(segments, mapping, options = {}) {
   };
 }
 
-export function computeImportIdempotencyKey({ audioSha256, speakerMapping, language }) {
+/**
+ * @param {{
+ *   audioSha256: string;
+ *   speakerMapping?: Record<string, string> | null;
+ *   language: string;
+ *   conductedAt?: number | null;
+ *   sourceLabel?: string | null;
+ * }} options
+ */
+export function computeImportIdempotencyKey({
+  audioSha256,
+  speakerMapping,
+  language,
+  conductedAt,
+  sourceLabel,
+}) {
   if (typeof audioSha256 !== 'string' || audioSha256.trim().length === 0) {
     throw new Error('audioSha256 is required to compute a deterministic idempotencyKey.');
   }
   const canonicalMapping = Object.keys(speakerMapping ?? {})
     .sort()
     .map((speaker) => [speaker, speakerMapping[speaker]]);
+  const keyPayload = {
+    audioSha256: audioSha256.trim().toLowerCase(),
+    speakerMapping: canonicalMapping,
+    language,
+    ...(conductedAt !== undefined && conductedAt !== null ? { conductedAt } : {}),
+    ...(sourceLabel !== undefined && sourceLabel !== null ? { sourceLabel } : {}),
+  };
   return createHash('sha256')
-    .update(
-      JSON.stringify({
-        audioSha256: audioSha256.trim().toLowerCase(),
-        speakerMapping: canonicalMapping,
-        language,
-      }),
-      'utf8',
-    )
+    .update(JSON.stringify(keyPayload), 'utf8')
     .digest('hex');
 }
 
@@ -1230,55 +1304,78 @@ export function formatBatchDryRunSummary(entries, { mapping = null, autoMap = fa
     }).trimEnd();
     sections.push(`${header}\n${body}`);
 
+    const fileSpeakers = uniqueSpeakersFromSegments(entry.segments);
+    const fileStrict = resolveSpeakerRoles(fileSpeakers, mapping ?? null, { fallbackPositional: false });
+    const filePositional = resolveSpeakerRoles(fileSpeakers, mapping ?? null, { fallbackPositional: true });
+
     const seenInFile = new Set();
     for (const seg of entry.segments) {
-      const existing = aggregateSpeakers.get(seg.speaker);
-      if (existing) {
-        existing.count += 1;
-        if (!seenInFile.has(seg.speaker)) {
-          existing.files += 1;
-          seenInFile.add(seg.speaker);
-        }
+      let info = aggregateSpeakers.get(seg.speaker);
+      if (info) {
+        info.count += 1;
       } else {
-        seenInFile.add(seg.speaker);
-        aggregateSpeakers.set(seg.speaker, {
+        info = {
           count: 1,
-          files: 1,
+          files: 0,
           sample: seg.text.replace(/\s+/g, ' ').trim(),
-        });
+          resolvedTags: new Set(),
+          suggestedRoles: new Set(),
+          hasUnmapped: false,
+        };
+        aggregateSpeakers.set(seg.speaker, info);
+      }
+
+      if (!seenInFile.has(seg.speaker)) {
+        seenInFile.add(seg.speaker);
+        info.files += 1;
+
+        if (mapping && Object.hasOwn(mapping, seg.speaker)) {
+          info.resolvedTags.add(mapping[seg.speaker]);
+        } else {
+          const recognized = recognizedSpeakerRole(seg.speaker);
+          if (recognized !== null) {
+            info.resolvedTags.add(`${recognized} (auto)`);
+          } else if (autoMap && filePositional.ok && Object.hasOwn(filePositional.mapping, seg.speaker)) {
+            info.resolvedTags.add(`${filePositional.mapping[seg.speaker]} (auto-map)`);
+          } else {
+            info.hasUnmapped = true;
+            info.resolvedTags.add('unmapped');
+          }
+        }
+
+        if (!fileStrict.ok && fileStrict.unmappedSpeakers.includes(seg.speaker) && filePositional.ok) {
+          info.suggestedRoles.add(filePositional.mapping[seg.speaker]);
+        }
       }
     }
   }
 
   const allSpeakers = [...aggregateSpeakers.keys()];
-  const strictResolved = resolveSpeakerRoles(allSpeakers, mapping ?? null, { fallbackPositional: false });
-  const positionalResolved = resolveSpeakerRoles(allSpeakers, mapping ?? null, { fallbackPositional: true });
+  const unmappedSpeakers = allSpeakers.filter((speaker) => aggregateSpeakers.get(speaker).hasUnmapped);
 
   const footer = ['', `Batch speaker summary (${allSpeakers.length} distinct speakers across ${entries.length} files):`];
   for (const [speaker, info] of aggregateSpeakers) {
-    let roleTag = 'unmapped';
-    if (mapping && Object.hasOwn(mapping, speaker)) {
-      roleTag = mapping[speaker];
-    } else {
-      const recognized = recognizedSpeakerRole(speaker);
-      if (recognized !== null) {
-        roleTag = `${recognized} (auto)`;
-      } else if (autoMap && positionalResolved.ok && Object.hasOwn(positionalResolved.mapping, speaker)) {
-        roleTag = `${positionalResolved.mapping[speaker]} (auto-map)`;
-      }
-    }
+    const tags = [...info.resolvedTags];
+    const roleTag = tags.length === 1 ? tags[0] : `varies by file: ${tags.join(' / ')}`;
     const preview = info.sample.length > 64 ? `${info.sample.slice(0, 64).trimEnd()}…` : info.sample;
     footer.push(
       `  - ${speaker} (${info.count} ${info.count === 1 ? 'turn' : 'turns'}, ${info.files} ${info.files === 1 ? 'file' : 'files'} -> ${roleTag}): ${preview}`,
     );
   }
 
-  if (!strictResolved.ok && !autoMap && positionalResolved.ok) {
-    const suggested = strictResolved.unmappedSpeakers
-      .map((name) => `${name}=${positionalResolved.mapping[name]}`)
-      .join(',');
+  if (unmappedSpeakers.length > 0 && !autoMap) {
+    const conflicting = unmappedSpeakers.filter((name) => aggregateSpeakers.get(name).suggestedRoles.size > 1);
     footer.push('');
-    footer.push(`Suggested batch mapping flag: --map "${suggested}"`);
+    if (conflicting.length > 0) {
+      footer.push(
+        `Speaker order varies across files (${conflicting.map((s) => `"${s}"`).join(', ')}); pass an explicit --map "..." naming each speaker's role.`,
+      );
+    } else {
+      const suggested = unmappedSpeakers
+        .map((name) => `${name}=${[...aggregateSpeakers.get(name).suggestedRoles][0]}`)
+        .join(',');
+      footer.push(`Suggested batch mapping flag: --map "${suggested}"`);
+    }
   } else {
     footer.push('');
     footer.push('All batch speakers resolved.');
@@ -1456,7 +1553,7 @@ async function sendMcpHttpRequest({ url, init, installationUrl, fetchImpl = glob
   }
   if (response.status === 413) {
     throw new Error(
-      'OpenInterviewer /mcp returned HTTP 413 (request body too large). Save with --out <file.json> or --out-dir <dir> and upload in the browser "Import transcript" form.',
+      'OpenInterviewer /mcp returned HTTP 413 (request body too large; limit is 2 MiB). Split oversized recordings or transcripts into smaller parts before importing.',
     );
   }
   if (!response.ok) {
@@ -1555,8 +1652,8 @@ export function buildMcpImportRequest({
   const byteLength = Buffer.byteLength(body, 'utf8');
   if (byteLength > MCP_MAX_BODY_BYTES) {
     throw new Error(
-      `Import request is ${byteLength.toLocaleString()} bytes, exceeding /mcp's ${MCP_MAX_BODY_BYTES.toLocaleString()}-byte (2 MiB) limit. ` +
-        `Save with --out <file.json> and upload it in the workspace "Import transcript" form instead.`,
+      `Import request is ${byteLength.toLocaleString()} bytes, exceeding OpenInterviewer's ${MCP_MAX_BODY_BYTES.toLocaleString()}-byte (2 MiB) request limit. ` +
+        `Split the recording or transcript into smaller parts before importing.`,
     );
   }
 
@@ -1696,8 +1793,8 @@ export function chunkBatchImportItems({
     if (baseBytes + itemBytes > maxBodyBytes) {
       const label = item.sourceLabel || `item #${i + 1}`;
       throw new Error(
-        `Transcript "${label}" alone is ${(baseBytes + itemBytes).toLocaleString()} bytes, exceeding /mcp's ${maxBodyBytes.toLocaleString()}-byte (2 MiB) limit. ` +
-          `Save with --out <file.json> or --out-dir <dir> and upload it in the workspace "Import transcript" form instead.`,
+        `Transcript "${label}" alone is ${(baseBytes + itemBytes).toLocaleString()} bytes, exceeding OpenInterviewer's ${maxBodyBytes.toLocaleString()}-byte (2 MiB) request limit. ` +
+          `Save with --out-dir <dir> and split the transcript into smaller parts before importing.`,
       );
     }
 
@@ -1757,8 +1854,8 @@ export function buildMcpBatchImportRequest({
   const byteLength = Buffer.byteLength(body, 'utf8');
   if (byteLength > MCP_MAX_BODY_BYTES) {
     throw new Error(
-      `Batch import request is ${byteLength.toLocaleString()} bytes, exceeding /mcp's ${MCP_MAX_BODY_BYTES.toLocaleString()}-byte (2 MiB) limit. ` +
-        `Save with --out-dir <dir> and upload in the workspace "Import transcript" form instead.`,
+      `Batch import request is ${byteLength.toLocaleString()} bytes, exceeding OpenInterviewer's ${MCP_MAX_BODY_BYTES.toLocaleString()}-byte (2 MiB) request limit. ` +
+        `Send fewer items per batch or split oversized transcripts into smaller parts.`,
     );
   }
 
@@ -1790,6 +1887,7 @@ export function buildMcpBatchImportRequest({
  *   }>;
  *   maxItems?: number;
  *   targetBodyBytes?: number;
+ *   hasAudio?: boolean;
  * }} options
  */
 export async function pushBatchImportViaMcp({
@@ -1801,12 +1899,21 @@ export async function pushBatchImportViaMcp({
   fetchImpl = globalThis.fetch,
   maxItems = MAX_BATCH_IMPORT_ITEMS,
   targetBodyBytes = MCP_BATCH_TARGET_BODY_BYTES,
+  hasAudio = false,
 }) {
   const chunks = chunkBatchImportItems({ studyId, language, items, maxItems, targetBodyBytes });
+  const priorNoteFor = (count) => {
+    if (count <= 0) return '';
+    return hasAudio
+      ? ` (${count} interview(s) already imported in earlier chunk(s); save diarized JSON with --out-dir <dir> before importing audio batches so retries do not re-run paid transcription.)`
+      : ` (${count} interview(s) already imported in earlier chunk(s); re-run the same command on these transcripts to replay safely.)`;
+  };
 
   let importedCount = 0;
   let replayedCount = 0;
   let failedCount = 0;
+  let chunksSent = 0;
+  let halted = false;
   const results = [];
   let globalOffset = 0;
 
@@ -1819,6 +1926,7 @@ export async function pushBatchImportViaMcp({
       language,
       items: chunk,
     });
+    chunksSent += 1;
 
     let reply;
     try {
@@ -1827,9 +1935,7 @@ export async function pushBatchImportViaMcp({
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       if (importedCount > 0) {
-        throw new Error(
-          `${detail} (${importedCount} interview(s) already imported in earlier chunk(s); re-run the same command to replay safely.)`,
-        );
+        throw new Error(`${detail}${priorNoteFor(importedCount)}`);
       }
       throw error;
     }
@@ -1848,28 +1954,24 @@ export async function pushBatchImportViaMcp({
             })
             .join('; ')
         : 'one or more items failed validation';
-      const priorNote =
-        importedCount > 0
-          ? ` (${importedCount} interview(s) already imported in earlier chunk(s); re-run to replay safely.)`
-          : '';
-      throw new Error(`importInterviews rejected batch items: ${detail}${priorNote}`);
+      throw new Error(`importInterviews rejected batch items: ${detail}${priorNoteFor(importedCount)}`);
     }
 
     if (reply?.status !== 'completed' || !Array.isArray(reply.results)) {
-      const priorNote =
-        importedCount > 0
-          ? ` (${importedCount} interview(s) already imported in earlier chunk(s); re-run the same command to replay safely.)`
-          : '';
-      throw new Error(`importInterviews returned status "${reply?.status ?? 'unknown'}".${priorNote}`);
+      throw new Error(`importInterviews returned status "${reply?.status ?? 'unknown'}".${priorNoteFor(importedCount)}`);
     }
 
     importedCount += typeof reply.importedCount === 'number' ? reply.importedCount : 0;
     replayedCount += typeof reply.replayedCount === 'number' ? reply.replayedCount : 0;
     failedCount += typeof reply.failedCount === 'number' ? reply.failedCount : 0;
 
+    let chunkHalted = false;
     for (let j = 0; j < reply.results.length; j += 1) {
       const itemResult = reply.results[j];
       const localIndex = typeof itemResult.index === 'number' ? itemResult.index : j;
+      if (BATCH_HALTING_STATUSES.has(itemResult?.status)) {
+        chunkHalted = true;
+      }
       results.push({
         ...itemResult,
         index: globalOffset + localIndex,
@@ -1877,11 +1979,29 @@ export async function pushBatchImportViaMcp({
     }
 
     globalOffset += chunk.length;
+
+    if (chunkHalted && chunkIdx + 1 < chunks.length) {
+      halted = true;
+      for (let restIdx = chunkIdx + 1; restIdx < chunks.length; restIdx += 1) {
+        for (const skippedItem of chunks[restIdx]) {
+          failedCount += 1;
+          results.push({
+            index: globalOffset,
+            idempotencyKey: skippedItem.idempotencyKey,
+            status: 'skipped',
+          });
+          globalOffset += 1;
+        }
+      }
+      break;
+    }
   }
 
   return {
     status: 'completed',
-    chunks: chunks.length,
+    chunks: chunksSent,
+    totalChunks: chunks.length,
+    halted,
     importedCount,
     replayedCount,
     failedCount,
@@ -2024,16 +2144,41 @@ export async function requestReadingsViaMcp({
 
     const envelopes = Array.isArray(rawResponse) ? rawResponse : [rawResponse];
     const byId = new Map();
+    const duplicateIds = new Set();
     for (const envItem of envelopes) {
-      if (isPlainRecord(envItem) && envItem.id !== undefined) {
-        byId.set(envItem.id, envItem);
+      if (isPlainRecord(envItem) && envItem.id !== undefined && envItem.id !== null) {
+        if (byId.has(envItem.id)) {
+          duplicateIds.add(envItem.id);
+        } else {
+          byId.set(envItem.id, envItem);
+        }
       }
     }
 
     for (let i = 0; i < slice.length; i += 1) {
       const interviewId = slice[i];
       const expectedId = offset + i + 1;
-      const envItem = byId.get(expectedId) ?? envelopes[i];
+
+      if (duplicateIds.has(expectedId)) {
+        summary.failedCount += 1;
+        summary.results.push({
+          interviewId,
+          status: 'error',
+          error: `Duplicate JSON-RPC response for request id ${expectedId}.`,
+        });
+        continue;
+      }
+
+      const envItem = byId.get(expectedId);
+      if (!envItem) {
+        summary.failedCount += 1;
+        summary.results.push({
+          interviewId,
+          status: 'error',
+          error: `Missing JSON-RPC response for request id ${expectedId}.`,
+        });
+        continue;
+      }
 
       let reply;
       try {
@@ -2210,7 +2355,15 @@ export async function runCli(argv, deps = {}) {
     } else {
       const rawBytes = await readFile(file.path);
       sourceSha256 = createHash('sha256').update(rawBytes).digest('hex');
-      const parsed = parsePreDiarizedTranscript(rawBytes.toString('utf8'), file.path);
+      let decodedText;
+      try {
+        decodedText = UTF8_FATAL_DECODER.decode(rawBytes);
+      } catch {
+        throw new Error(
+          `Transcript file "${file.path}" is not valid UTF-8 text. Re-save the file as UTF-8 before importing.`,
+        );
+      }
+      const parsed = parsePreDiarizedTranscript(decodedText, file.path);
       format = parsed.format;
       fileSourceLabel = parsed.fileSourceLabel;
       segments = parsed.segments;
@@ -2247,15 +2400,21 @@ export async function runCli(argv, deps = {}) {
     stderr.write(`Wrote diarized transcript to ${opts.outPath} (${outPayload.turns.length} turns).\n`);
   } else if (opts.outDir) {
     await mkdir(opts.outDir, { recursive: true });
+    const existingEntries = await readdir(opts.outDir);
     const outPaths = assignOutDirPaths(
       processed.map((entry) => entry.inputPath),
       opts.outDir,
+      { existingPaths: existingEntries.map((name) => path.join(opts.outDir, name)) },
     );
     for (let i = 0; i < processed.length; i += 1) {
       const entry = processed[i];
       const outPayload = buildDiarizedOutput({ sourceLabel: entry.sourceLabel, segments: entry.segments });
-      await writeFile(outPaths[i], `${JSON.stringify(outPayload, null, 2)}\n`, 'utf8');
-      stderr.write(`Wrote diarized transcript to ${outPaths[i]} (${outPayload.turns.length} turns).\n`);
+      const writtenPath = await writeExclusiveOutDirFile(
+        outPaths[i],
+        `${JSON.stringify(outPayload, null, 2)}\n`,
+        entry.inputPath,
+      );
+      stderr.write(`Wrote diarized transcript to ${writtenPath} (${outPayload.turns.length} turns).\n`);
     }
   }
 
@@ -2304,6 +2463,8 @@ export async function runCli(argv, deps = {}) {
           audioSha256: entry.sourceSha256,
           speakerMapping: mapped.resolvedMapping,
           language: opts.language,
+          conductedAt: opts.conductedAt,
+          sourceLabel: entry.sourceLabel,
         });
         prepared.push({
           inputPath: entry.inputPath,
@@ -2363,10 +2524,16 @@ export async function runCli(argv, deps = {}) {
           fetchImpl: deps.fetchImpl,
         });
         stdout.write(formatReadingSummaryLine(readingSummary));
+        for (const r of readingSummary.results) {
+          if (r.status !== 'accepted' && r.status !== 'existing' && r.status !== 'state-changed' && r.status !== 'limited') {
+            stderr.write(`Reading request failed for ${r.interviewId}: ${r.error ?? r.status}\n`);
+          }
+        }
       }
 
+      const exitCode = readingSummary && readingSummary.failedCount > 0 ? 1 : 0;
       return {
-        exitCode: 0,
+        exitCode,
         reply,
         idempotencyKey: single.idempotencyKey,
         ...(readingSummary ? { readingSummary } : {}),
@@ -2380,6 +2547,7 @@ export async function runCli(argv, deps = {}) {
       language: opts.language,
       items: prepared,
       fetchImpl: deps.fetchImpl,
+      hasAudio,
     });
 
     const replayNote = batchReply.replayedCount > 0 ? `, ${batchReply.replayedCount} replayed` : '';
@@ -2397,7 +2565,7 @@ export async function runCli(argv, deps = {}) {
           `  - Interview ${itemResult.interview?.number ?? '?'} (${itemResult.interview?.id ?? 'unknown'}): ${source}${suffix}\n`,
         );
       } else {
-        stdout.write(`  - Failed (${itemResult.status}): ${source}\n`);
+        stderr.write(`  - Failed (${itemResult.status}): ${source}\n`);
       }
     }
 
@@ -2414,10 +2582,18 @@ export async function runCli(argv, deps = {}) {
         fetchImpl: deps.fetchImpl,
       });
       stdout.write(formatReadingSummaryLine(readingSummary));
+      for (const r of readingSummary.results) {
+        if (r.status !== 'accepted' && r.status !== 'existing' && r.status !== 'state-changed' && r.status !== 'limited') {
+          stderr.write(`Reading request failed for ${r.interviewId}: ${r.error ?? r.status}\n`);
+        }
+      }
     }
 
+    const exitCode =
+      batchReply.failedCount > 0 || (readingSummary && readingSummary.failedCount > 0) ? 1 : 0;
+
     return {
-      exitCode: 0,
+      exitCode,
       batchReply,
       items: prepared,
       ...(readingSummary ? { readingSummary } : {}),

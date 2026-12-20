@@ -1083,7 +1083,7 @@ describe('batch inputs, directory scanning, --out-dir disambiguation, and batch 
       expect(stdoutText).toContain('[2/2]');
       expect(stdoutText).toContain('Batch speaker summary (4 distinct speakers across 2 files)');
       expect(stdoutText).toContain('Interviewer (1 turn, 1 file -> interviewer (auto))');
-      expect(stdoutText).toContain('Suggested batch mapping flag: --map "Speaker 1=participant,Speaker 2=participant"');
+      expect(stdoutText).toContain('Suggested batch mapping flag: --map "Speaker 1=interviewer,Speaker 2=participant"');
 
       const batchSummaryAllResolved = formatBatchDryRunSummary([
         {
@@ -1585,5 +1585,367 @@ describe('/mcp importInterviews batching, chunking, replay idempotency, and --re
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('review gauntlet regressions (#2, #4, #5, #6, #10, #11, #14, #15)', () => {
+  it('#2: --out-dir never overwrites an existing input file or pre-existing file in the output directory', async () => {
+    expect(
+      assignOutDirPaths(['/data/a.txt', '/data/a.diarized.json'], '/data'),
+    ).toEqual([
+      '/data/a-2.diarized.json',
+      '/data/a.diarized.diarized.json',
+    ]);
+
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-no-overwrite-'));
+    try {
+      const txtPath = path.join(dir, 'a.txt');
+      const existingDiarizedPath = path.join(dir, 'a.diarized.json');
+      const originalExistingContent = JSON.stringify({
+        sourceLabel: 'ORIGINAL INPUT FILE',
+        turns: [{ speaker: 'Participant', timestamp: '0:00', offsetMs: 0, text: 'Do not overwrite me.' }],
+      });
+      await writeFile(txtPath, 'Interviewer: Question\nParticipant: Answer\n', 'utf8');
+      await writeFile(existingDiarizedPath, originalExistingContent, 'utf8');
+
+      // Writing --out-dir directly into the same input directory must leave a.diarized.json untouched.
+      const res = await runCli([dir, '--out-dir', dir], {
+        stderr: { write: () => {} },
+      });
+      expect(res.exitCode).toBe(0);
+      expect(await readFile(existingDiarizedPath, 'utf8')).toBe(originalExistingContent);
+
+      const disambiguated = JSON.parse(await readFile(path.join(dir, 'a-2.diarized.json'), 'utf8'));
+      expect(disambiguated.turns).toHaveLength(2);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('#4: pushBatchImportViaMcp halts remaining chunks on batch-stopping store errors and runCli returns exitCode 1', async () => {
+    const items = [0, 1, 2, 3].map((i) => ({
+      idempotencyKey: String(i).padStart(64, 'd'),
+      turns: [{ role: 'participant' as const, speaker: 'P', text: `Item ${i}`, offsetMs: null }],
+      sourceLabel: `p0${i + 1}.md`,
+    }));
+
+    const fetchSpy = vi.fn(async () => ({
+      status: 200,
+      ok: true,
+      headers: new Headers(),
+      json: async () => ({
+        jsonrpc: '2.0',
+        id: 1,
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify({
+                status: 'completed',
+                importedCount: 1,
+                replayedCount: 0,
+                failedCount: 1,
+                results: [
+                  { index: 0, idempotencyKey: items[0].idempotencyKey, status: 'imported', interview: { id: 'i-1', number: 1 }, replayed: false },
+                  { index: 1, idempotencyKey: items[1].idempotencyKey, status: 'unavailable' },
+                ],
+              }),
+            },
+          ],
+        },
+      }),
+    }));
+
+    const haltedReply = await pushBatchImportViaMcp({
+      installationUrl: 'https://interviews.example.org',
+      accessToken: PERSONAL_JWT,
+      studyId: 'study-1',
+      language: 'en',
+      items,
+      maxItems: 2,
+      fetchImpl: fetchSpy,
+    });
+
+    // Stopped after chunk 1 instead of hammering chunk 2.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(haltedReply).toMatchObject({
+      status: 'completed',
+      chunks: 1,
+      totalChunks: 2,
+      halted: true,
+      importedCount: 1,
+      failedCount: 3,
+    });
+    expect(haltedReply.results.map((r: { status: string }) => r.status)).toEqual([
+      'imported',
+      'unavailable',
+      'skipped',
+      'skipped',
+    ]);
+
+    // End-to-end runCli returns exitCode 1 and logs failures to stderr when batch fails or reading errors.
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-exit1-'));
+    try {
+      await writeFile(path.join(dir, '01.md'), 'Interviewer: Q1\nParticipant: A1\n', 'utf8');
+      await writeFile(path.join(dir, '02.md'), 'Interviewer: Q2\nParticipant: A2\n', 'utf8');
+
+      let stderrText = '';
+      const res = await runCli(
+        [
+          dir,
+          '--import',
+          '--url',
+          'https://interviews.example.org',
+          '--study',
+          'study-1',
+          '--language',
+          'en',
+        ],
+        {
+          env: { OI_ACCESS_TOKEN: PERSONAL_JWT },
+          stdout: { write: () => {} },
+          stderr: { write: (chunk: string) => { stderrText += chunk; } },
+          fetchImpl: async () => ({
+            status: 200,
+            ok: true,
+            headers: new Headers(),
+            json: async () => ({
+              jsonrpc: '2.0',
+              id: 1,
+              result: {
+                content: [
+                  {
+                    type: 'text',
+                    text: JSON.stringify({
+                      status: 'completed',
+                      importedCount: 1,
+                      replayedCount: 0,
+                      failedCount: 1,
+                      results: [
+                        { index: 0, idempotencyKey: 'k0', status: 'imported', interview: { id: 'i-1', number: 1 }, replayed: false },
+                        { index: 1, idempotencyKey: 'k1', status: 'key-reused' },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            }),
+          }),
+        },
+      );
+
+      expect(res.exitCode).toBe(1);
+      expect(stderrText).toContain('Failed (key-reused)');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('#5: requestReadingsViaMcp matches JSON-RPC responses strictly by id and marks missing/duplicate ids as error', async () => {
+    const missingIdSummary = await requestReadingsViaMcp({
+      installationUrl: 'https://interviews.example.org',
+      accessToken: PERSONAL_JWT,
+      studyId: 'study-1',
+      interviewIds: ['int-1', 'int-2'],
+      fetchImpl: async () => ({
+        status: 200,
+        ok: true,
+        headers: new Headers(),
+        json: async () => [
+          // Only id: 2 is returned; id: 1 is missing and must NOT borrow envelopes[0]!
+          {
+            jsonrpc: '2.0',
+            id: 2,
+            result: { content: [{ type: 'text', text: JSON.stringify({ status: 'accepted', runId: 'r-2', generation: 1 }) }] },
+          },
+        ],
+      }),
+    });
+
+    expect(missingIdSummary).toMatchObject({
+      queuedCount: 1,
+      failedCount: 1,
+    });
+    expect(missingIdSummary.results[0]).toMatchObject({
+      interviewId: 'int-1',
+      status: 'error',
+    });
+    expect(missingIdSummary.results[1]).toMatchObject({
+      interviewId: 'int-2',
+      status: 'accepted',
+      runId: 'r-2',
+    });
+
+    const duplicateIdSummary = await requestReadingsViaMcp({
+      installationUrl: 'https://interviews.example.org',
+      accessToken: PERSONAL_JWT,
+      studyId: 'study-1',
+      interviewIds: ['int-1'],
+      fetchImpl: async () => ({
+        status: 200,
+        ok: true,
+        headers: new Headers(),
+        json: async () => [
+          { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify({ status: 'accepted', runId: 'r-a', generation: 1 }) }] } },
+          { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify({ status: 'accepted', runId: 'r-b', generation: 1 }) }] } },
+        ],
+      }),
+    });
+
+    expect(duplicateIdSummary).toMatchObject({ queuedCount: 0, failedCount: 1 });
+    expect(duplicateIdSummary.results[0]).toMatchObject({
+      interviewId: 'int-1',
+      status: 'error',
+    });
+  });
+
+  it('#6: batch dry-run resolves speaker roles per file and warns instead of printing a conflicting --map guess', () => {
+    const flippedEntries = [
+      {
+        inputPath: '01.md',
+        sourceLabel: '01.md',
+        segments: [
+          { speaker: 'Alex', text: 'First question?', offsetMs: null },
+          { speaker: 'Sam', text: 'First answer.', offsetMs: null },
+        ],
+      },
+      {
+        inputPath: '02.md',
+        sourceLabel: '02.md',
+        segments: [
+          { speaker: 'Sam', text: 'Second question?', offsetMs: null },
+          { speaker: 'Alex', text: 'Second answer.', offsetMs: null },
+        ],
+      },
+    ];
+
+    const autoMapPreview = formatBatchDryRunSummary(flippedEntries, { autoMap: true });
+    expect(autoMapPreview).toContain('Alex (2 turns, 2 files -> varies by file: interviewer (auto-map) / participant (auto-map))');
+    expect(autoMapPreview).toContain('Sam (2 turns, 2 files -> varies by file: participant (auto-map) / interviewer (auto-map))');
+
+    const unmappedPreview = formatBatchDryRunSummary(flippedEntries, { autoMap: false });
+    expect(unmappedPreview).toContain('Speaker order varies across files');
+    expect(unmappedPreview).not.toContain('Suggested batch mapping flag:');
+  });
+
+  it('#10: computeImportIdempotencyKey incorporates conductedAt/sourceLabel and audio chunk errors point to --out-dir', async () => {
+    const sha = 'e'.repeat(64);
+    const baseKey = computeImportIdempotencyKey({
+      audioSha256: sha,
+      speakerMapping: { A: 'participant' },
+      language: 'en',
+    });
+    const withDate = computeImportIdempotencyKey({
+      audioSha256: sha,
+      speakerMapping: { A: 'participant' },
+      language: 'en',
+      conductedAt: Date.UTC(2026, 11, 18, 12, 0, 0, 0),
+    });
+    const withSource = computeImportIdempotencyKey({
+      audioSha256: sha,
+      speakerMapping: { A: 'participant' },
+      language: 'en',
+      sourceLabel: 'Site A',
+    });
+    expect(baseKey).not.toBe(withDate);
+    expect(baseKey).not.toBe(withSource);
+    expect(withDate).not.toBe(withSource);
+
+    // Mid-batch failure on audio run advises --out-dir instead of claiming re-running audio replays safely.
+    const items = [0, 1].map((i) => ({
+      idempotencyKey: String(i).padStart(64, 'a'),
+      turns: [{ role: 'participant' as const, speaker: 'P', text: `Audio ${i}`, offsetMs: null }],
+      sourceLabel: `clip-${i}.m4a`,
+    }));
+    let call = 0;
+    await expect(
+      pushBatchImportViaMcp({
+        installationUrl: 'https://interviews.example.org',
+        accessToken: PERSONAL_JWT,
+        studyId: 'study-1',
+        language: 'en',
+        items,
+        maxItems: 1,
+        hasAudio: true,
+        fetchImpl: async () => {
+          call += 1;
+          if (call === 1) {
+            return {
+              status: 200,
+              ok: true,
+              headers: new Headers(),
+              json: async () => ({
+                jsonrpc: '2.0',
+                id: 1,
+                result: {
+                  content: [
+                    {
+                      type: 'text',
+                      text: JSON.stringify({
+                        status: 'completed',
+                        importedCount: 1,
+                        replayedCount: 0,
+                        failedCount: 0,
+                        results: [{ index: 0, idempotencyKey: items[0].idempotencyKey, status: 'imported', interview: { id: 'i-1', number: 1 }, replayed: false }],
+                      }),
+                    },
+                  ],
+                },
+              }),
+            };
+          }
+          return { status: 503, ok: false, headers: new Headers() };
+        },
+      }),
+    ).rejects.toThrow(/--out-dir.*paid transcription/);
+  });
+
+  it('#11: rejects malformed UTF-8 transcript files instead of inserting U+FFFD replacement characters', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'oi-cli-utf8-'));
+    try {
+      const badPath = path.join(dir, 'corrupt.txt');
+      // Invalid UTF-8 byte sequence (0xff, 0xfe).
+      await writeFile(badPath, Buffer.from([0x49, 0x6e, 0x74, 0x3a, 0x20, 0xff, 0xfe, 0x0a]));
+
+      await expect(runCli([badPath, '--dry-run'])).rejects.toThrow(/not valid UTF-8/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('#14 & #15: truncates source labels without splitting UTF-16 surrogate pairs and gives accurate >2 MiB guidance', () => {
+    // 499 'a' chars + 2-code-unit emoji '😀' (501 code units total): must step back to 499 rather than leaving lone 0xD83D.
+    const emojiEdge = `${'a'.repeat(499)}😀`;
+    const label = buildSourceLabel({ customSource: emojiEdge, inputPath: 'clip.m4a', transcription: null });
+    expect(label).toBe('a'.repeat(499));
+    expect(label?.length).toBe(499);
+    for (let i = 0; i < (label?.length ?? 0); i += 1) {
+      const code = label!.charCodeAt(i);
+      expect(code >= 0xd800 && code <= 0xdfff).toBe(false);
+    }
+
+    // >2 MiB error does not falsely claim browser upload bypasses the 2 MiB limit.
+    const oversizedTurns = Array.from({ length: 115 }, () => ({
+      role: 'participant' as const,
+      speaker: 'P1',
+      text: 'x'.repeat(19_000),
+      offsetMs: null,
+    }));
+    let errMsg = '';
+    try {
+      buildMcpImportRequest({
+        installationUrl: 'https://interviews.example.org',
+        accessToken: PERSONAL_JWT,
+        studyId: 'study-1',
+        idempotencyKey: 'd'.repeat(64),
+        language: 'en',
+        turns: oversizedTurns,
+      });
+    } catch (error) {
+      errMsg = error instanceof Error ? error.message : String(error);
+    }
+    expect(errMsg).toContain('2 MiB');
+    expect(errMsg).toContain('Split');
+    expect(errMsg).not.toContain('Import transcript" form');
   });
 });
