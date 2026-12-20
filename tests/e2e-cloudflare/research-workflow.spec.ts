@@ -186,7 +186,7 @@ test('New study starting with Import transcripts opens the importer on arrival (
   await importRegion.getByRole('button', { name: 'Import transcript', exact: true }).click();
 
   await expect(page.getByText(/Imported Interview 1\./)).toBeVisible();
-  const row = page.getByRole('link', { name: /Interview 1/ });
+  const row = page.getByRole('link', { name: /^Interview 1\b/ });
   await expect(row).toContainText('No reading yet');
 
   await page.getByRole('button', { name: 'Get reading for 1 unread interview', exact: true }).click();
