@@ -4,10 +4,28 @@
 // rolls that transaction back.
 
 import { createHash } from 'node:crypto';
-import { isGround, studyGround } from '../../src/lib/protocol/ground';
+import { isInterviewLanguage } from '../../src/lib/i18n/languages';
+import { isGround, nextGround, studyGround } from '../../src/lib/protocol/ground';
+import { projectProtocol } from '../../src/lib/protocol/project';
+import {
+  applyAnalysisProtocol,
+  applyInterviewProtocol,
+  applyStudyFraming,
+  canonicalAnalysisProtocolJson,
+  canonicalInterviewProtocolJson,
+  canonicalStudyFramingJson,
+  canonicalValue,
+  extractAnalysisProtocol,
+  extractInterviewProtocol,
+  extractStudyFraming,
+  sameInterviewProtocol,
+  sameRenderedConsentPages,
+} from '../../src/lib/protocol/slices';
+import { startingProtocol } from '../../src/lib/protocol/startingTexts';
 import { serializedBytes, utf8Bytes } from '../../src/lib/byteSize';
 import { codeProblems, PROTOCOL_LIMITS, validateProtocol } from '../../src/lib/protocol/validate';
-import { MAX_STIMULUS_HTML_BYTES, type Code, type Protocol, type StudyRevision } from '../../src/lib/protocol/types';
+import { MAX_STIMULUS_HTML_BYTES, type Code, type ModelChoice, type Protocol, type StudyRevision } from '../../src/lib/protocol/types';
+import { DEFAULT_MODEL_BY_PROVIDER, isProviderType } from '../../src/lib/providerRegistry';
 import { hasLoneSurrogate, isSafeExternalStimulusUrl, STIMULUS_ID } from '../../src/lib/stimulus/bridge';
 import type * as Methods from '../../src/lib/storage/methods';
 import { removeStudy } from './cascade';
@@ -108,20 +126,34 @@ export const listRevisions: ResearcherStep<'listRevisions'> = (ws, _grant, input
       WHERE i.study_id = ? GROUP BY 1`,
   );
   const inProgress = counted(`SELECT revision, COUNT(*) AS n FROM sessions WHERE study_id = ? AND ${OPEN_AT} GROUP BY revision`, ...openAtBindings(input.now));
-  const revisions = sql
-    .exec<{ revision: number; created_at: number; created_by: string | null }>(
-      `SELECT revision, created_at, created_by FROM study_revisions WHERE study_id = ? ORDER BY revision DESC`,
+  const rows = sql
+    .exec<{ revision: number; created_at: number; created_by: string | null; protocol_json: string }>(
+      `SELECT revision, created_at, created_by, protocol_json FROM study_revisions WHERE study_id = ? ORDER BY revision ASC`,
       input.studyId,
     )
-    .toArray()
-    .map((row): Methods.RevisionSummary => ({
-      revision: row.revision,
-      createdAt: row.created_at,
-      createdBy: row.created_by === null ? 'upgrade' : { by: row.created_by },
-      interviews: interviews.get(row.revision) ?? 0,
-      inProgress: inProgress.get(row.revision) ?? 0,
-    }));
-  return revisions.length > 0 ? { status: 'revisions', revisions, people: peopleByIds(ws, revisions.flatMap(savedBy)) } : notFound;
+    .toArray();
+  if (rows.length === 0) return notFound;
+  let previous: Protocol | null = null;
+  const revisions = rows
+    .map((row): Methods.RevisionSummary => {
+      const protocol = projectProtocol(JSON.parse(row.protocol_json) as object);
+      const interviewChanged =
+        previous === null
+        || !sameInterviewProtocol(extractInterviewProtocol(previous), extractInterviewProtocol(protocol));
+      const consentChanged = previous === null || !sameRenderedConsentPages(previous, protocol);
+      previous = protocol;
+      return {
+        revision: row.revision,
+        createdAt: row.created_at,
+        createdBy: row.created_by === null ? 'upgrade' : { by: row.created_by },
+        interviews: interviews.get(row.revision) ?? 0,
+        inProgress: inProgress.get(row.revision) ?? 0,
+        interviewChanged,
+        consentChanged,
+      };
+    })
+    .reverse();
+  return { status: 'revisions', revisions, people: peopleByIds(ws, revisions.flatMap(savedBy)) };
 };
 
 /** Writes `revision` as the study's current version. */
@@ -262,6 +294,275 @@ const saveRevisionStep = (
   );
   return { status: 'saved', revision };
 };
+
+function sha256Utf8(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function readSaveReceipt(
+  sql: SqlStorage,
+  studyId: string,
+  receiptKey: string,
+  idempotencyKey: string,
+): { fingerprint: string; disposition: string; expires_at: number } | undefined {
+  return sql
+    .exec<{ fingerprint: string; disposition: string; expires_at: number }>(
+      // A receipt stored without the prefix belongs only to the study its target names.
+      `SELECT fingerprint, disposition, expires_at FROM idempotency_receipts
+        WHERE operation_family = ? AND target_id = ? AND key_digest IN (?, ?)
+        ORDER BY (key_digest = ?) DESC LIMIT 1`,
+      SAVE_FAMILY, studyId, receiptKey, idempotencyKey, receiptKey,
+    )
+    .toArray()[0];
+}
+
+function writeSaveReceipt(
+  sql: SqlStorage,
+  receiptKey: string,
+  fingerprint: string,
+  studyId: string,
+  disposition: 'saved' | 'created',
+  now: number,
+): void {
+  sql.exec(
+    `INSERT INTO idempotency_receipts (operation_family, key_digest, fingerprint, target_id, disposition, result_json, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, NULL, ?, ?)
+     ON CONFLICT (operation_family, key_digest) DO UPDATE SET
+       fingerprint = excluded.fingerprint, target_id = excluded.target_id, disposition = excluded.disposition,
+       created_at = excluded.created_at, expires_at = excluded.expires_at`,
+    SAVE_FAMILY, receiptKey, fingerprint, studyId, disposition, now, now + RECEIPT_TTL_MS,
+  );
+}
+
+function checkStimulusUrlOrigin(ws: WorkspaceContext, protocol: Protocol): boolean {
+  if (protocol.stimulus?.source.kind !== 'url') return true;
+  const appOrigin = ws.env.APP_BASE_URL !== undefined ? String(ws.env.APP_BASE_URL) : undefined;
+  return isSafeExternalStimulusUrl(protocol.stimulus.source.url, appOrigin);
+}
+
+export const createStudy: ResearcherStep<'createStudy'> = (ws, grant, input) => {
+  const { projectId, studyId, idempotencyKey, now } = input;
+  const trimmedName = typeof input.name === 'string' ? input.name.trim() : '';
+  if (
+    typeof studyId !== 'string' || !STUDY_ID.test(studyId)
+    || typeof projectId !== 'string' || projectId.length === 0 || projectId.length > PROTOCOL_LIMITS.studyId
+    || typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY.test(idempotencyKey)
+    || !isSafeTime(now)
+    || trimmedName.length === 0 || trimmedName.length > PROTOCOL_LIMITS.name
+    || (input.ground !== undefined && !isGround(input.ground))
+    || (input.researchQuestion !== undefined && typeof input.researchQuestion !== 'string')
+    || (input.description !== undefined && typeof input.description !== 'string')
+    || (input.collecting !== undefined && input.collecting !== 'open' && input.collecting !== 'paused')
+  ) {
+    return invalid;
+  }
+
+  const collecting: Methods.Collecting = input.collecting ?? 'paused';
+  const researchQuestion = input.researchQuestion ?? '';
+  const description = input.description ?? '';
+  const { sql } = ws;
+  const found = readStudyWithCurrent(ws, studyId);
+  if (found?.current && found.study.projectId !== projectId) return notFound;
+
+  const receiptKey = `${studyId}:${idempotencyKey}`;
+  const requestDigest = sha256Utf8(
+    JSON.stringify(
+      canonicalValue({
+        projectId,
+        name: trimmedName,
+        ground: input.ground ?? null,
+        researchQuestion,
+        description,
+        collecting,
+      }),
+    ),
+  );
+  const expectedFingerprint = `create:${requestDigest}`;
+  const receipt = readSaveReceipt(sql, studyId, receiptKey, idempotencyKey);
+  if (receipt && receipt.expires_at > now) {
+    return receipt.disposition === 'created' && receipt.fingerprint === expectedFingerprint && found?.current
+      ? { status: 'created', studyId, revision: 1 }
+      : { status: 'key-reused' };
+  }
+
+  if (found?.current) {
+    return { status: 'stale', current: found.current, people: namedIn(ws, found.current) };
+  }
+  if (isFenced(ws, 'study', studyId, now)) return notFound;
+
+  const chosenGround =
+    input.ground
+    ?? nextGround(
+      sql
+        .exec<{ id: string; ground: string | null }>(
+          `SELECT s.id, json_extract(r.protocol_json, '$.ground') AS ground
+             FROM studies s JOIN study_revisions r ON r.study_id = s.id AND r.revision = s.revision
+            WHERE s.project_id = ? ORDER BY s.created_at DESC, s.id`,
+          projectId,
+        )
+        .toArray()
+        .map((row) => studyGround(row.id, isGround(row.ground) ? row.ground : null)),
+    );
+  const provider = isProviderType(ws.env.AI_PROVIDER) ? ws.env.AI_PROVIDER : 'gemini';
+  const defaultModel: ModelChoice = { provider, model: DEFAULT_MODEL_BY_PROVIDER[provider] };
+  const readingLanguage = isInterviewLanguage(ws.env.ANALYSIS_LANGUAGE) ? ws.env.ANALYSIS_LANGUAGE : 'en';
+  const initial = startingProtocol({
+    name: trimmedName,
+    researchQuestion,
+    languages: ['en'],
+    model: defaultModel,
+    readingLanguage,
+  });
+  const validated = validateProtocol({
+    ...initial,
+    ground: chosenGround,
+    description,
+  });
+  if (!validated.ok) return invalid;
+
+  const author = grantee(grant).id;
+  sql.exec(
+    `INSERT INTO studies (id, revision, collecting, created_at, updated_at, project_id) VALUES (?, 1, ?, ?, ?, ?)`,
+    studyId,
+    collecting,
+    now,
+    now,
+    projectId,
+  );
+  advance(ws, { studyId, revision: 1, createdAt: now, createdBy: { by: author }, protocol: validated.protocol });
+  writeSaveReceipt(sql, receiptKey, expectedFingerprint, studyId, 'created', now);
+  return { status: 'created', studyId, revision: 1 };
+};
+
+function saveProtocolSlice<S>(
+  ws: WorkspaceContext,
+  grant: Granted,
+  kind: 'framing' | 'interview' | 'analysis',
+  studyId: string,
+  base: S,
+  submitted: S,
+  idempotencyKey: string,
+  now: number,
+  canonicalSliceJson: (slice: S) => string | null,
+  extractSlice: (protocol: Protocol) => S,
+  applySlice: (protocol: Protocol, slice: S) => Protocol,
+): ObjectReply<'saveStudyFraming'> {
+  const baseJson = canonicalSliceJson(base);
+  const submittedJson = canonicalSliceJson(submitted);
+  if (
+    typeof studyId !== 'string' || !STUDY_ID.test(studyId)
+    || typeof idempotencyKey !== 'string' || !IDEMPOTENCY_KEY.test(idempotencyKey)
+    || !isSafeTime(now)
+    || baseJson === null
+    || submittedJson === null
+  ) {
+    return invalid;
+  }
+
+  const found = readStudyWithCurrent(ws, studyId);
+  if (!found?.current || isFenced(ws, 'study', studyId, now)) return notFound;
+
+  const { sql } = ws;
+  const sliceDigest = sha256Utf8(submittedJson);
+  const receiptKey = `${studyId}:${idempotencyKey}`;
+  const receipt = readSaveReceipt(sql, studyId, receiptKey, idempotencyKey);
+  if (receipt && receipt.expires_at > now) {
+    const prefix = `${kind}:`;
+    if (receipt.disposition === 'saved' && receipt.fingerprint.startsWith(prefix)) {
+      const rest = receipt.fingerprint.slice(prefix.length);
+      const colon = rest.indexOf(':');
+      const revNum = colon > 0 ? Number(rest.slice(0, colon)) : NaN;
+      const storedDigest = colon > 0 ? rest.slice(colon + 1) : '';
+      if (isRevision(revNum) && storedDigest === sliceDigest) {
+        return {
+          status: 'saved',
+          revision: revNum,
+          current: found.current,
+          people: namedIn(ws, found.current),
+        };
+      }
+    }
+    return { status: 'key-reused' };
+  }
+
+  const merged = applySlice(found.current.protocol, submitted);
+  const validated = validateProtocol(merged);
+  if (!validated.ok || !checkStimulusUrlOrigin(ws, validated.protocol)) {
+    return invalid;
+  }
+  if (validated.protocol.stimulus?.source.kind === 'html') {
+    const { stimulusId, sha256 } = validated.protocol.stimulus.source;
+    const local = sql
+      .exec<{ sha256: string }>(`SELECT sha256 FROM study_stimuli WHERE study_id = ? AND id = ?`, studyId, stimulusId)
+      .toArray()[0];
+    if (!local || local.sha256 !== sha256) return invalid;
+  }
+
+  const currentSliceJson = canonicalSliceJson(extractSlice(found.current.protocol));
+  if (currentSliceJson !== baseJson) {
+    return { status: 'stale', current: found.current, people: namedIn(ws, found.current) };
+  }
+
+  const revision = found.study.revision + 1;
+  if (!isRevision(revision)) return invalid;
+
+  const author = grantee(grant).id;
+  const nextRevision: StudyRevision = {
+    studyId,
+    revision,
+    createdAt: now,
+    createdBy: { by: author },
+    protocol: validated.protocol,
+  };
+  advance(ws, nextRevision);
+  writeSaveReceipt(sql, receiptKey, `${kind}:${revision}:${sliceDigest}`, studyId, 'saved', now);
+  return { status: 'saved', revision, current: nextRevision, people: namedIn(ws, nextRevision) };
+}
+
+export const saveStudyFraming: ResearcherStep<'saveStudyFraming'> = (ws, grant, input) =>
+  saveProtocolSlice(
+    ws,
+    grant,
+    'framing',
+    input.studyId,
+    input.base,
+    input.framing,
+    input.idempotencyKey,
+    input.now,
+    canonicalStudyFramingJson,
+    extractStudyFraming,
+    applyStudyFraming,
+  );
+
+export const saveInterviewProtocol: ResearcherStep<'saveInterviewProtocol'> = (ws, grant, input) =>
+  saveProtocolSlice(
+    ws,
+    grant,
+    'interview',
+    input.studyId,
+    input.base,
+    input.interview,
+    input.idempotencyKey,
+    input.now,
+    canonicalInterviewProtocolJson,
+    extractInterviewProtocol,
+    applyInterviewProtocol,
+  );
+
+export const saveAnalysisProtocol: ResearcherStep<'saveAnalysisProtocol'> = (ws, grant, input) =>
+  saveProtocolSlice(
+    ws,
+    grant,
+    'analysis',
+    input.studyId,
+    input.base,
+    input.analysis,
+    input.idempotencyKey,
+    input.now,
+    canonicalAnalysisProtocolJson,
+    extractAnalysisProtocol,
+    applyAnalysisProtocol,
+  );
 
 export const saveRevision: ResearcherStep<'saveRevision'> = (ws, grant, input) => saveRevisionStep(ws, grant, input, false);
 export const saveRevisionV8: ResearcherStep<'saveRevision'> = (ws, grant, input) => saveRevisionStep(ws, grant, input, true);

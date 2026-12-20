@@ -2,9 +2,11 @@ import { serializedBytes, utf8Bytes } from '@/lib/byteSize';
 import {
   buildStudyExportContext, buildStudyMetadataObject, createStudyExportZipStream,
   ExportSnapshotChangedError, ExportStorageUnavailableError, iterateStudyExportPages,
-  projectExportInterview, transcriptsV2Interview, verifyStudySnapshot,
+  projectExportInterview, renderAnalysisProtocolMarkdown, renderInterviewProtocolMarkdown,
+  transcriptsV2Interview, verifyStudySnapshot,
   type FoundExportStudy, type StudyExportManifest,
 } from '@/lib/export/v6';
+import { isLiveInterviewConfigured } from '@/lib/protocol/slices';
 import { ZipLimitError } from '@/lib/export/zipStream';
 import { readStreamBytes } from '@/lib/requestBody';
 import type { PersonActor } from '@/lib/researcherActor';
@@ -14,7 +16,17 @@ import { MAX_INTERVIEW_EXPORT_BYTES, MAX_RESULT_BYTES } from './limits';
 
 type ExportPort = Pick<WorkspaceMethods, 'readExportStudy' | 'readExportInterviews'> &
   Partial<Pick<WorkspaceMethods, 'readStudyStimulus'>>;
-export const ARTIFACTS = ['manifest', 'protocol', 'codebook', 'readings', 'comparisons', 'interview', 'stimulus'] as const;
+export const ARTIFACTS = [
+  'manifest',
+  'protocol',
+  'interview-protocol',
+  'analysis-protocol',
+  'codebook',
+  'readings',
+  'comparisons',
+  'interview',
+  'stimulus',
+] as const;
 export type ArtifactInput = {
   studyId: string;
   artifact: (typeof ARTIFACTS)[number];
@@ -247,6 +259,29 @@ export async function readStudyExport(source: ExportPort, actor: PersonActor, in
     if (artifact === 'protocol') {
       const version = ctx.revisionsByNumber.get(input.revision ?? found.study.revision);
       return version ? { ...common, artifact, version } : { status: 'not-found' } as const;
+    }
+    if (artifact === 'analysis-protocol' || artifact === 'interview-protocol') {
+      const version = ctx.revisionsByNumber.get(input.revision ?? found.study.revision);
+      if (!version) return { status: 'not-found' } as const;
+      if (artifact === 'analysis-protocol') {
+        const markdown = renderAnalysisProtocolMarkdown(version, ctx.peopleById);
+        if (utf8Bytes(markdown) > SLICE_BUDGET) return { status: 'too-large' } as const;
+        return { ...common, artifact, version: version.revision, markdown };
+      }
+      let liveCollectionUsed = found.study.collecting === 'open';
+      if (!liveCollectionUsed && !isLiveInterviewConfigured(version.protocol) && found.interviewCount > 0) {
+        for await (const page of iterateStudyExportPages(port, actor, studyId, snapshot, found.interviewCount)) {
+          for (const item of page) {
+            if (item.transcript.kind === 'turns' || item.transcript.kind === 'v5') {
+              liveCollectionUsed = true;
+            }
+          }
+        }
+        await verifyStudySnapshot(port, actor, studyId, snapshot);
+      }
+      const markdown = renderInterviewProtocolMarkdown(version, ctx.peopleById, { liveCollectionUsed });
+      if (utf8Bytes(markdown) > SLICE_BUDGET) return { status: 'too-large' } as const;
+      return { ...common, artifact, version: version.revision, markdown };
     }
     if (artifact === 'codebook') return { ...common, artifact, codes: ctx.codesInOrder };
     if (artifact === 'comparisons') return { ...common, artifact, comparisons: metadata().comparisons };

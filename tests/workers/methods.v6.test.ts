@@ -12,6 +12,11 @@ import { METHOD_ACTIONS } from '../../cloudflare/workspace/access';
 import { testEnv, workspaceStub } from './helpers';
 import { T0 } from './fixtures';
 import { protocol } from './conversationFixtures';
+import {
+  extractAnalysisProtocol,
+  extractInterviewProtocol,
+  extractStudyFraming,
+} from '../../src/lib/protocol/slices';
 import { NIGHT, OWNER, seedInstallation } from './peopleFixtures';
 
 beforeEach(async () => {
@@ -216,6 +221,47 @@ describe('the 6.0 storage client', () => {
       }],
       passages: [], decisions: [], people: [],
     });
+
+    // Deploy skew: missing 6.10 scoped protocol RPCs on an older DO map deterministically to `unavailable` (never `ambiguous`).
+    const oldDoMissingScoped = createDurableWorkspaceMethods({
+      namespace: { getByName: () => ({}) },
+      workspaceId: 'ws',
+      jurisdiction: '',
+      rateLimitSalt: SALT,
+    });
+    const sampleProto = protocol();
+    expect(await oldDoMissingScoped.createStudy({
+      actor,
+      projectId: 'p',
+      studyId: 's',
+      name: 'Study',
+      idempotencyKey: 'key-0000000000000001',
+      now: T0,
+    })).toEqual({ status: 'unavailable' });
+    expect(await oldDoMissingScoped.saveStudyFraming({
+      actor,
+      studyId: 's',
+      base: extractStudyFraming(sampleProto),
+      framing: extractStudyFraming(sampleProto),
+      idempotencyKey: 'key-0000000000000002',
+      now: T0,
+    })).toEqual({ status: 'unavailable' });
+    expect(await oldDoMissingScoped.saveInterviewProtocol({
+      actor,
+      studyId: 's',
+      base: extractInterviewProtocol(sampleProto),
+      interview: extractInterviewProtocol(sampleProto),
+      idempotencyKey: 'key-0000000000000003',
+      now: T0,
+    })).toEqual({ status: 'unavailable' });
+    expect(await oldDoMissingScoped.saveAnalysisProtocol({
+      actor,
+      studyId: 's',
+      base: extractAnalysisProtocol(sampleProto),
+      analysis: extractAnalysisProtocol(sampleProto),
+      idempotencyKey: 'key-0000000000000004',
+      now: T0,
+    })).toEqual({ status: 'unavailable' });
   });
 
   it('round-trips study creation, minted participant links, link entry and link listing against the real WorkspaceStore', async () => {

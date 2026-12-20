@@ -122,3 +122,5 @@ export interface Code {
   /** The person id of whoever added it; the codes list shows "added by" with their current name. */
   addedBy: string;
 }
+
+export type { AnalysisProtocolSlice, InterviewProtocolSlice, StudyFraming } from './slices';

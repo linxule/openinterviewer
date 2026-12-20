@@ -16,6 +16,7 @@ import { isProviderType, isWellFormedModelId, validBoundedText } from '../../src
 import { utf8Bytes } from '../../src/lib/byteSize';
 import { canonicalJson } from '../../src/lib/backup/format';
 import type { Execution } from '../../src/lib/conversation/types';
+import { extractAnalysisProtocol, sameAnalysisProtocol } from '../../src/lib/protocol/slices';
 import type { ModelChoice, Protocol as StudyProtocol } from '../../src/lib/protocol/types';
 import type { RunSource } from '../../src/lib/reading/crossCase';
 import {
@@ -864,8 +865,22 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
     const activeModel = readStoredRunModel(active.model_json) ?? null;
     const activeGroups = runStoredGroups(active.model_json);
     const activeReadingModel = runReadingModel(active.model_json);
-    const sameInput =
+    const activeRevision =
       active.spec_revision === found.study.revision
+        ? found.current
+        : readStoredRevision(ws, input.studyId, active.spec_revision);
+    const sameSpec =
+      active.spec_revision === found.study.revision
+      || (
+        activeRevision !== null
+        && activeRevision.protocol.researchQuestion === found.current.protocol.researchQuestion
+        && sameAnalysisProtocol(
+          extractAnalysisProtocol(activeRevision.protocol),
+          extractAnalysisProtocol(found.current.protocol),
+        )
+      );
+    const sameInput =
+      sameSpec
       && activeModel !== null && sameModelChoice(activeModel, chosenModel)
       && sameOptionalModelChoice(activeReadingModel, input.readingModel)
       && canonicalJson(activeGroups ?? null) === canonicalJson(storedGroups ?? null)

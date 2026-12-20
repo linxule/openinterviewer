@@ -306,6 +306,10 @@ export const METHOD_REPLIES: { readonly [N in MethodName]: StatusTable<MethodTyp
   readStudy: researcherReplies<Methods.ReadStudyReply>({ found: true }),
   readRevision: researcherReplies<Methods.ReadRevisionReply>({ found: true }),
   listRevisions: researcherReplies<Methods.ListRevisionsReply>({ revisions: true }),
+  createStudy: researcherReplies<Methods.CreateStudyReply>({ created: true, stale: true, 'key-reused': true }),
+  saveStudyFraming: researcherReplies<Methods.SaveStudyFramingReply>({ saved: true, stale: true, 'key-reused': true }),
+  saveInterviewProtocol: researcherReplies<Methods.SaveInterviewProtocolReply>({ saved: true, stale: true, 'key-reused': true }),
+  saveAnalysisProtocol: researcherReplies<Methods.SaveAnalysisProtocolReply>({ saved: true, stale: true, 'key-reused': true }),
   saveRevision: researcherReplies<Methods.SaveRevisionReply>({ saved: true, stale: true, 'key-reused': true }),
   putStudyStimulus: researcherReplies<Methods.PutStudyStimulusReply>({ stored: true, 'too-large': true }),
   readStudyStimulus: researcherReplies<Methods.ReadStudyStimulusReply>({ found: true }),
@@ -442,16 +446,43 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
   return {
     ...each,
 
+    async listRevisions(input) {
+      const reply = await send('listRevisions', input);
+      if (reply.status !== 'revisions') return reply;
+      return {
+        ...reply,
+        revisions: reply.revisions.map((item) => {
+          const { interviewChanged, consentChanged, ...rest } = item;
+          return {
+            ...rest,
+            ...(typeof interviewChanged === 'boolean' ? { interviewChanged } : {}),
+            ...(typeof consentChanged === 'boolean' ? { consentChanged } : {}),
+          };
+        }),
+      };
+    },
+
+    createStudy: (input) => sendV8('createStudy', 'createStudy', input),
+    saveStudyFraming: (input) => sendV8('saveStudyFraming', 'saveStudyFraming', input),
+    saveInterviewProtocol: (input) => sendV8('saveInterviewProtocol', 'saveInterviewProtocol', input),
+    saveAnalysisProtocol: (input) => sendV8('saveAnalysisProtocol', 'saveAnalysisProtocol', input),
+
     async listInterviews(input) {
       const reply = await send('listInterviews', input);
       if (reply.status !== 'interviews') return reply;
       return {
         ...reply,
-        interviews: reply.interviews.map((item) => ({
-          ...item,
-          revision: item.revision ?? null,
-          link: item.link ?? null,
-        })),
+        interviews: reply.interviews.map((item) => {
+          const { readingStatus, ...rest } = item;
+          return {
+            ...rest,
+            revision: item.revision ?? null,
+            link: item.link ?? null,
+            ...(readingStatus === 'ready' || readingStatus === 'running' || readingStatus === 'failed' || readingStatus === 'none'
+              ? { readingStatus }
+              : {}),
+          };
+        }),
       };
     },
 
@@ -546,12 +577,16 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
     async readInterview(input) {
       const reply = await send('readInterview', input);
       if (reply.status !== 'found') return reply;
+      const { readingStatus, ...interviewRest } = reply.interview;
       return {
         ...reply,
         interview: {
-          ...reply.interview,
+          ...interviewRest,
           revision: reply.interview.revision ?? null,
           link: reply.interview.link ?? null,
+          ...(readingStatus === 'ready' || readingStatus === 'running' || readingStatus === 'failed' || readingStatus === 'none'
+            ? { readingStatus }
+            : {}),
         },
         people: Array.isArray(reply.people) ? reply.people : [],
       };

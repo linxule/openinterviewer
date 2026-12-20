@@ -6,7 +6,12 @@ import { reset, runDurableObjectAlarm } from 'cloudflare:test';
 import { serializedBytes } from '../../src/lib/byteSize';
 import { defaultLinkLabel } from '../../src/lib/storage/types';
 import { PROTOCOL_LIMITS } from '../../src/lib/protocol/validate';
-import { studyGround } from '../../src/lib/protocol/ground';
+import {
+  extractAnalysisProtocol,
+  extractInterviewProtocol,
+  extractStudyFraming,
+} from '../../src/lib/protocol/slices';
+import { GROUNDS, studyGround } from '../../src/lib/protocol/ground';
 import { targetKey } from '../../src/lib/reading/types';
 import { alarmAt, count, DAY, HOUR, randomHex64, setMaintenance, sql, T0 } from './fixtures';
 import { workspaceStub } from './helpers';
@@ -371,8 +376,8 @@ describe('interviews in progress', () => {
     expect(await workspaceStub().listRevisions({ actor: EDITOR, studyId, now: T0 + HOUR })).toEqual({
       status: 'revisions',
       revisions: [
-        { revision: 2, createdAt: T0, createdBy: { by: idOf(EDITOR) }, interviews: 1, inProgress: 2 },
-        { revision: 1, createdAt: T0, createdBy: { by: idOf(EDITOR) }, interviews: 0, inProgress: 1 },
+        { revision: 2, createdAt: T0, createdBy: { by: idOf(EDITOR) }, interviews: 1, inProgress: 2, interviewChanged: true, consentChanged: false },
+        { revision: 1, createdAt: T0, createdBy: { by: idOf(EDITOR) }, interviews: 0, inProgress: 1, interviewChanged: true, consentChanged: true },
       ],
       people: [asPerson(EDITOR)],
     });
@@ -628,6 +633,226 @@ describe('continuation cursors on unbounded lists', () => {
     const ended = await workspaceStub().endInProgress({ actor: EDITOR, studyId, now: T0 + 1_000 });
     expect(ended).toEqual({ status: 'ended', ended: 205, kept: 205, deleted: 0 });
     expect(await count('sessions', 'study_id = ? AND ended_at IS NULL', studyId)).toBe(0);
+    expect(await restoreRefuses()).toEqual({});
+  });
+});
+
+describe('createStudy, scoped protocol slice saves, and revision change flags', () => {
+  it('creates a study paused at revision 1, picks unused palette grounds, and replays idempotently across later edits', async () => {
+    const stub = workspaceStub();
+    const firstId = crypto.randomUUID();
+    const secondId = crypto.randomUUID();
+
+    const created1 = await stub.createStudy({
+      actor: EDITOR,
+      projectId: NIGHT,
+      studyId: firstId,
+      name: '  Ward Handovers  ',
+      researchQuestion: 'How do nurses hand over night shifts?',
+      idempotencyKey: 'create-key-000000000001',
+      now: T0,
+    });
+    expect(created1).toEqual({ status: 'created', studyId: firstId, revision: 1 });
+
+    const created2 = await stub.createStudy({
+      actor: EDITOR,
+      projectId: NIGHT,
+      studyId: secondId,
+      name: 'Day Ward Follow-up',
+      idempotencyKey: 'create-key-000000000002',
+      now: T0 + 1_000,
+    });
+    expect(created2).toEqual({ status: 'created', studyId: secondId, revision: 1 });
+
+    const read1 = await stub.readStudy({ actor: READER, studyId: firstId });
+    const read2 = await stub.readStudy({ actor: READER, studyId: secondId });
+    if (read1.status !== 'found' || read2.status !== 'found') throw new Error('expected created studies');
+
+    expect(read1.study.collecting).toBe('paused');
+    expect(read1.current.protocol.name).toBe('Ward Handovers');
+    expect(read1.current.protocol.ground).toBe(GROUNDS[0]);
+    expect(read2.current.protocol.ground).toBe(GROUNDS[1]);
+
+    // Advance study 1 to revision 2 via addCode, then replay the exact createStudy call: still returns created at revision 1.
+    expect(await stub.addCode({ actor: OWNER, studyId: firstId, label: 'Escalation', now: T0 + 2_000 }))
+      .toMatchObject({ status: 'added', revision: 2 });
+    expect(await stub.createStudy({
+      actor: EDITOR,
+      projectId: NIGHT,
+      studyId: firstId,
+      name: 'Ward Handovers',
+      researchQuestion: 'How do nurses hand over night shifts?',
+      idempotencyKey: 'create-key-000000000001',
+      now: T0 + 3_000,
+    })).toEqual({ status: 'created', studyId: firstId, revision: 1 });
+
+    // Reusing the same key with a different payload returns key-reused.
+    expect(await stub.createStudy({
+      actor: EDITOR,
+      projectId: NIGHT,
+      studyId: firstId,
+      name: 'Different Name',
+      idempotencyKey: 'create-key-000000000001',
+      now: T0 + 4_000,
+    })).toEqual({ status: 'key-reused' });
+
+    // Outsider naming the existing studyId in another project learns nothing.
+    expect(await stub.createStudy({
+      actor: OUTSIDER,
+      projectId: OTHER,
+      studyId: firstId,
+      name: 'Probe',
+      idempotencyKey: 'create-key-000000000003',
+      now: T0 + 5_000,
+    })).toEqual({ status: 'not-found' });
+  });
+
+  it('commits concurrent saveInterviewProtocol, saveAnalysisProtocol, addCode, and saveStudyFraming without stale conflicts and reports interviewChanged/consentChanged', async () => {
+    const stub = workspaceStub();
+    const studyId = crypto.randomUUID();
+    expect(await stub.createStudy({
+      actor: OWNER,
+      projectId: NIGHT,
+      studyId,
+      name: 'Concurrent Protocol Study',
+      researchQuestion: 'Initial RQ?',
+      idempotencyKey: 'create-conc-00000000001',
+      now: T0,
+    })).toEqual({ status: 'created', studyId, revision: 1 });
+
+    const initial = await stub.readStudy({ actor: EDITOR, studyId });
+    if (initial.status !== 'found') throw new Error(initial.status);
+
+    // All three editors capture their base slice at revision 1.
+    const baseFraming = extractStudyFraming(initial.current.protocol);
+    const baseInterview = extractInterviewProtocol(initial.current.protocol);
+    const baseAnalysis = extractAnalysisProtocol(initial.current.protocol);
+
+    // 1. Editor saves interview guide change -> revision 2 (interviewChanged: true, consentChanged: false).
+    const nextInterview = {
+      ...baseInterview,
+      guide: [
+        ...baseInterview.guide.slice(0, 1),
+        { id: 'q-shift', kind: 'question' as const, text: 'Walk me through your last handover.', probes: ['Who took over?'] },
+        ...baseInterview.guide.slice(1),
+      ],
+    };
+    const savedInterview = await stub.saveInterviewProtocol({
+      actor: EDITOR,
+      studyId,
+      base: baseInterview,
+      interview: nextInterview,
+      idempotencyKey: 'slice-ip-key-0000000001',
+      now: T0 + 1_000,
+    });
+    expect(savedInterview).toMatchObject({ status: 'saved', revision: 2 });
+
+    // 2. Owner saves analysis protocol from rev-1 baseAnalysis -> revision 3 (succeeds without stale!).
+    const nextAnalysis = {
+      ...baseAnalysis,
+      reading: {
+        ...baseAnalysis.reading,
+        focus: 'Focus on unspoken handover assumptions.',
+        codebook: [{ id: 'code-handoff', label: 'Handoff gap', definition: 'Omitted detail', addedBy: idOf(OWNER) }],
+      },
+    };
+    const savedAnalysis = await stub.saveAnalysisProtocol({
+      actor: OWNER,
+      studyId,
+      base: baseAnalysis,
+      analysis: nextAnalysis,
+      idempotencyKey: 'slice-ap-key-0000000001',
+      now: T0 + 2_000,
+    });
+    expect(savedAnalysis).toMatchObject({ status: 'saved', revision: 3 });
+
+    // 3. Collaborator adds a code via addCode -> revision 4 (interviewChanged: false, consentChanged: false).
+    expect(await stub.addCode({
+      actor: EDITOR,
+      studyId,
+      label: 'Workaround',
+      definition: 'Local note card',
+      now: T0 + 3_000,
+    })).toMatchObject({ status: 'added', revision: 4 });
+
+    // 4. Owner saves study framing (renaming study) from rev-1 baseFraming -> revision 5 (interviewChanged: false, consentChanged: true because heading changed!).
+    const nextFraming = {
+      ...baseFraming,
+      name: 'Renamed Handover Study',
+      description: 'Updated description on Overview.',
+    };
+    const savedFraming = await stub.saveStudyFraming({
+      actor: OWNER,
+      studyId,
+      base: baseFraming,
+      framing: nextFraming,
+      idempotencyKey: 'slice-fr-key-0000000001',
+      now: T0 + 4_000,
+    });
+    expect(savedFraming).toMatchObject({ status: 'saved', revision: 5 });
+    if (savedFraming.status !== 'saved') throw new Error(savedFraming.status);
+
+    // Every slice's concurrent work is preserved together in revision 5.
+    expect(savedFraming.current.protocol.name).toBe('Renamed Handover Study');
+    expect(savedFraming.current.protocol.guide.map((g) => g.id)).toEqual(['opening', 'q-shift', 'closing']);
+    expect(savedFraming.current.protocol.reading.focus).toBe('Focus on unspoken handover assumptions.');
+    expect(savedFraming.current.protocol.reading.codebook.map((c) => c.label)).toEqual(['Handoff gap', 'Workaround']);
+
+    // Idempotent replay of revision-2 saveInterviewProtocol AFTER revision 5 still returns saved at revision 2 with current revision 5!
+    const replayedIp = await stub.saveInterviewProtocol({
+      actor: EDITOR,
+      studyId,
+      base: baseInterview,
+      interview: nextInterview,
+      idempotencyKey: 'slice-ip-key-0000000001',
+      now: T0 + 5_000,
+    });
+    expect(replayedIp).toMatchObject({
+      status: 'saved',
+      revision: 2,
+      current: { revision: 5 },
+    });
+    // Reusing that key with a different slice payload returns key-reused.
+    expect(await stub.saveInterviewProtocol({
+      actor: EDITOR,
+      studyId,
+      base: nextInterview,
+      interview: { ...nextInterview, voice: 'device' },
+      idempotencyKey: 'slice-ip-key-0000000001',
+      now: T0 + 6_000,
+    })).toEqual({ status: 'key-reused' });
+
+    // True same-slice conflict on InterviewProtocolSlice against stale rev-1 base returns stale without writing revision 6.
+    const staleIp = await stub.saveInterviewProtocol({
+      actor: OWNER,
+      studyId,
+      base: baseInterview,
+      interview: { ...baseInterview, voice: 'device' },
+      idempotencyKey: 'slice-ip-stale-00000001',
+      now: T0 + 7_000,
+    });
+    expect(staleIp).toMatchObject({
+      status: 'stale',
+      current: { revision: 5 },
+    });
+
+    // listRevisions reports exact interviewChanged and consentChanged flags newest-first.
+    const listedRevs = await stub.listRevisions({ actor: READER, studyId, now: T0 + 8_000 });
+    if (listedRevs.status !== 'revisions') throw new Error(listedRevs.status);
+    expect(
+      listedRevs.revisions.map((r) => ({
+        revision: r.revision,
+        interviewChanged: r.interviewChanged,
+        consentChanged: r.consentChanged,
+      })),
+    ).toEqual([
+      { revision: 5, interviewChanged: false, consentChanged: true },
+      { revision: 4, interviewChanged: false, consentChanged: false },
+      { revision: 3, interviewChanged: false, consentChanged: false },
+      { revision: 2, interviewChanged: true, consentChanged: false },
+      { revision: 1, interviewChanged: true, consentChanged: true },
+    ]);
+
     expect(await restoreRefuses()).toEqual({});
   });
 });

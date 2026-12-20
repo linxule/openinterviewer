@@ -22,6 +22,11 @@ import {
 import { createResearcherPorts, createResearcherRpc } from '@/services/researcherRpc';
 import { makeProtocol } from '../fixtures/protocol';
 import {
+  extractAnalysisProtocol,
+  extractInterviewProtocol,
+  extractStudyFraming,
+} from '@/lib/protocol/slices';
+import {
   ADA,
   BEN,
   CLOUDFLARE_ENV,
@@ -547,5 +552,93 @@ describe('POST /api/rpc and researcherRpc', () => {
     expect(await ports.analysis.listQuestions({ studyId: 'study-1' })).toEqual({ status: 'unavailable' });
     expect(signedOutCount).toBe(3);
     vi.restoreAllMocks();
+  });
+
+  it('routes createStudy and scoped slice saves through /api/rpc and createResearcherRpc with server actor/now injection', async () => {
+    const proto = makeProtocol();
+    const current = {
+      studyId: 'study-1',
+      revision: 2,
+      createdAt: 1_790_000_000_000,
+      createdBy: { by: 'person-ada' },
+      protocol: proto,
+    };
+    scriptMethod(workspace, 'createStudy', (input) => ({
+      status: 'created',
+      studyId: input.studyId,
+      revision: 1,
+    }));
+    scriptMethod(workspace, 'saveStudyFraming', () => ({
+      status: 'saved',
+      revision: 2,
+      current,
+      people: [personFor(ADA)],
+    }));
+    scriptMethod(workspace, 'saveInterviewProtocol', () => ({
+      status: 'stale',
+      current,
+      people: [personFor(ADA)],
+    }));
+    scriptMethod(workspace, 'saveAnalysisProtocol', () => ({
+      status: 'saved',
+      revision: 3,
+      current: { ...current, revision: 3 },
+      people: [personFor(ADA)],
+    }));
+
+    const rpc = createResearcherRpc({
+      fetchImpl: async (input, init) => {
+        const url = new URL(typeof input === 'string' ? input : input.toString(), ORIGIN);
+        const headers = new Headers(init?.headers);
+        headers.set('Origin', ORIGIN);
+        return rpcPOST(new Request(url.toString(), { ...init, headers }));
+      },
+    });
+
+    expect(
+      await rpc.call('createStudy', {
+        projectId: 'proj-1',
+        studyId: 'study-1',
+        name: 'Scoped RPC study',
+        idempotencyKey: 'key-0000000000000001',
+      }),
+    ).toEqual({ status: 'created', studyId: 'study-1', revision: 1 });
+    expect(workspace.inputs('createStudy')[0]).toMatchObject({
+      actor: ADA,
+      projectId: 'proj-1',
+      studyId: 'study-1',
+      name: 'Scoped RPC study',
+      now: expect.any(Number),
+    });
+
+    const framing = extractStudyFraming(proto);
+    expect(
+      await rpc.call('saveStudyFraming', {
+        studyId: 'study-1',
+        base: framing,
+        framing,
+        idempotencyKey: 'key-0000000000000002',
+      }),
+    ).toMatchObject({ status: 'saved', revision: 2 });
+
+    const interview = extractInterviewProtocol(proto);
+    expect(
+      await rpc.call('saveInterviewProtocol', {
+        studyId: 'study-1',
+        base: interview,
+        interview,
+        idempotencyKey: 'key-0000000000000003',
+      }),
+    ).toMatchObject({ status: 'stale', current: { revision: 2 } });
+
+    const analysis = extractAnalysisProtocol(proto);
+    expect(
+      await rpc.call('saveAnalysisProtocol', {
+        studyId: 'study-1',
+        base: analysis,
+        analysis,
+        idempotencyKey: 'key-0000000000000004',
+      }),
+    ).toMatchObject({ status: 'saved', revision: 3 });
   });
 });

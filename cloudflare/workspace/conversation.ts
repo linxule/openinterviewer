@@ -936,14 +936,51 @@ type InterviewRow = {
   record_revision: string | number | null;
   link_id: string | null;
   link_label: string | null;
+  reading_status: Methods.InterviewReadingStatus;
 };
+
+const INTERVIEW_READING_STATUS_SQL = `CASE
+  WHEN EXISTS (SELECT 1 FROM readings rd WHERE rd.interview_id = i.id)
+    OR (
+      i.record_json IS NOT NULL
+      AND (
+        EXISTS (SELECT 1 FROM analysis a WHERE a.interview_id = i.id AND a.status = 'complete' AND a.synthesis_json IS NOT NULL)
+        OR (
+          NOT EXISTS (SELECT 1 FROM analysis a WHERE a.interview_id = i.id)
+          AND json_valid(i.record_json)
+          AND json_type(i.record_json, '$.synthesis') = 'object'
+        )
+      )
+    )
+    THEN 'ready'
+  WHEN EXISTS (
+    SELECT 1 FROM analysis_runs ar
+     WHERE ar.interview_id = i.id AND ar.kind = 'reading' AND ar.state IN ('pending', 'claimed', 'started')
+  )
+    OR (
+      i.record_json IS NOT NULL
+      AND EXISTS (SELECT 1 FROM analysis a WHERE a.interview_id = i.id AND a.status IN ('pending', 'running'))
+    )
+    THEN 'running'
+  WHEN EXISTS (
+    SELECT 1 FROM analysis_runs ar
+     WHERE ar.interview_id = i.id AND ar.kind = 'reading' AND ar.state IN ('failed', 'recovery-required')
+  )
+    OR (
+      i.record_json IS NOT NULL
+      AND EXISTS (SELECT 1 FROM analysis a WHERE a.interview_id = i.id AND a.status = 'failed')
+    )
+    THEN 'failed'
+  ELSE 'none'
+END`;
 
 const INTERVIEW_SELECT_COLUMNS = `i.id, i.study_id, i.number, i.completed_at, i.session_digest, i.ending,
   imp.imported_at, imp.imported_by, imp.conducted_at, imp.source_label,
   s.revision AS session_revision, i.study_revision,
   CASE WHEN i.record_json IS NOT NULL AND json_valid(i.record_json)
     THEN json_extract(i.record_json, '$.studyRevision') END AS record_revision,
-  pl.id AS link_id, pl.label AS link_label`;
+  pl.id AS link_id, pl.label AS link_label,
+  ${INTERVIEW_READING_STATUS_SQL} AS reading_status`;
 
 const INTERVIEW_SELECT_FROM = `FROM interviews i
   LEFT JOIN imported_interviews imp ON imp.interview_id = i.id
@@ -979,6 +1016,7 @@ function toListItem(row: InterviewRow): Methods.InterviewListItem {
     completedAt: row.completed_at,
     revision,
     link: !isImported && row.link_id !== null && row.link_label !== null ? { id: row.link_id, label: row.link_label } : null,
+    readingStatus: row.reading_status,
   };
 }
 
@@ -1256,6 +1294,7 @@ export const importInterview: ResearcherStep<'importInterview'> = (ws, grant, in
       completedAt: timestamp,
       revision: null,
       link: null,
+      readingStatus: 'none',
     },
     replayed: false,
   };

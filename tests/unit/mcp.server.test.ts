@@ -13,6 +13,11 @@ import { RESEARCHER_RPC_METHODS } from '@/lib/storage/methods';
 import { INTERVIEW_DEADLINE_MS } from '@/lib/providers/shared';
 import { hasLoneSurrogate } from '@/lib/stimulus/bridge';
 import { makeProtocol } from '../fixtures/protocol';
+import {
+  extractAnalysisProtocol,
+  extractInterviewProtocol,
+  extractStudyFraming,
+} from '@/lib/protocol/slices';
 import { gatewayProviderOf, interviewerReplyText, syntheticBody } from '../fixtures/syntheticProvider';
 import { ADA, analysisQueue, clearInvocation, cloudflareEnv, installInvocation, memoBy, ORIGIN, personFor, scriptMethod, scriptedWorkspace, stubEnv, withActorVerifier } from '../fixtures/workerRuntime';
 
@@ -496,4 +501,37 @@ it('gives direct call_operation tryStudy the 60s deadline and aborts its provide
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('exposes createStudy and scoped slice saves (saveStudyFraming, saveInterviewProtocol, saveAnalysisProtocol) through MCP aliases', async () => {
+  const proto = makeProtocol();
+  const rev2 = { studyId: 's-new', revision: 2, createdAt: 2, createdBy: { by: personFor(ADA).id }, protocol: proto };
+  scriptMethod(ws, 'createStudy', (input) => ({ status: 'created', studyId: input.studyId, revision: 1 }));
+  scriptMethod(ws, 'saveStudyFraming', () => ({ status: 'saved', revision: 2, current: rev2, people: [personFor(ADA)] }));
+  scriptMethod(ws, 'saveInterviewProtocol', () => ({ status: 'saved', revision: 3, current: { ...rev2, revision: 3 }, people: [personFor(ADA)] }));
+  scriptMethod(ws, 'saveAnalysisProtocol', () => ({ status: 'saved', revision: 4, current: { ...rev2, revision: 4 }, people: [personFor(ADA)] }));
+
+  const exec = JSON.parse(await tool('execute', {
+    code: `
+      const created = await oi.studies.create({ projectId: 'p1', studyId: 's-new', name: 'New study', idempotencyKey: 'key-create-000000001' });
+      const framing = await oi.studies.saveFraming({ studyId: 's-new', base: args.framing, framing: args.framing, idempotencyKey: 'key-frame-0000000001' });
+      const iproto = await oi.studies.saveInterviewProtocol({ studyId: 's-new', base: args.interview, interview: args.interview, idempotencyKey: 'key-ip-0000000000001' });
+      const aproto = await oi.studies.saveAnalysisProtocol({ studyId: 's-new', base: args.analysis, analysis: args.analysis, idempotencyKey: 'key-ap-0000000000001' });
+      return { created: created.status, revisions: [framing.revision, iproto.revision, aproto.revision] };
+    `,
+    args: {
+      framing: extractStudyFraming(proto),
+      interview: extractInterviewProtocol(proto),
+      analysis: extractAnalysisProtocol(proto),
+    },
+  }));
+
+  expect(exec.result).toEqual({ created: 'created', revisions: [2, 3, 4] });
+  expect(ws.inputs('createStudy')[0]).toMatchObject({
+    actor: ADA,
+    projectId: 'p1',
+    studyId: 's-new',
+    name: 'New study',
+    now: expect.any(Number),
+  });
 });

@@ -8,8 +8,11 @@ import {
   EXPORT_MANIFEST_V2_SCHEMA,
   hasProjectTranscriptsV2CompleteMarker,
   hasTranscriptsV2CompleteMarker,
+  renderAnalysisProtocolMarkdown,
+  renderInterviewProtocolMarkdown,
   type StudyExportManifest,
 } from '@/lib/export/v6';
+import { startingProtocol } from '@/lib/protocol/startingTexts';
 import { RESEARCHER_ACTOR_VERIFIER, resolveResearcherActor } from '@/lib/researcherActor';
 import type { WorkerEnv } from '@/lib/runtime/workerInvocation';
 import {
@@ -458,5 +461,157 @@ describe('6.0 Export v2 HTTP routes (/api/export/studies/[id] and /api/export/pr
     ).rejects.toThrow();
     expect(verifyCalls).toBe(1);
     expect(hasTranscriptsV2CompleteMarker(partial)).toBe(false);
+  });
+
+  it('exports standalone interview-protocol and analysis-protocol Markdown cleanly for both documented-only and live-configured studies, and includes both inside study.zip', async () => {
+    installReadyEnv();
+    const adaPerson = personFor(ADA);
+    const documentedProto = {
+      ...startingProtocol({
+        name: 'Ward Handover Transcripts',
+        researchQuestion: 'How do nurses coordinate shift handovers?',
+        languages: ['en'],
+        model: { provider: 'gemini', model: 'gemini-4-carbon' },
+        readingLanguage: 'en',
+      }),
+      description: 'Offline ward interviews transcribed from audio.',
+      topicAreas: ['Escalation', 'Bed capacity'],
+      reading: {
+        focus: 'Trace unspoken handover conventions.',
+        language: 'en' as const,
+        codebook: [
+          {
+            id: 'code-bed',
+            label: 'Bed hold',
+            definition: 'Informal bed reservation before admission.',
+            addedBy: adaPerson.id,
+          },
+        ],
+      },
+    };
+    const rev1 = revisionBy(ADA, { studyId: STUDY_ID, revision: 1, protocol: documentedProto });
+    const liveRev2 = revisionBy(ADA, { studyId: STUDY_ID, revision: 2 });
+
+    scriptMethod(workspace, 'readExportStudy', (input) => {
+      if (input.expectedSnapshot && input.expectedSnapshot !== SNAPSHOT) {
+        return { status: 'changed' };
+      }
+      const requestedRevisions = input.onlyRevisions
+        ? [rev1, liveRev2].filter((r) => input.onlyRevisions!.includes(r.revision) || r.revision === 2)
+        : [rev1, liveRev2];
+      return {
+        status: 'found',
+        snapshot: SNAPSHOT,
+        interviewCount: 0,
+        study: {
+          id: STUDY_ID,
+          projectId: PROJECT_ID,
+          revision: 2,
+          collecting: 'paused',
+          createdAt: 1_790_000_000_000,
+          updatedAt: 1_790_000_010_000,
+        },
+        revisions: requestedRevisions,
+        crossCase: [],
+        decisions: [],
+        memos: [],
+        aggregate: null,
+        explorations: [],
+        people: [adaPerson],
+      };
+    });
+    scriptMethod(workspace, 'readExportInterviews', () => ({
+      status: 'page',
+      items: [],
+      nextCursor: null,
+    }));
+
+    const token = await devJwks.mintEmailAssertion(ADA.email);
+
+    // Version 1 is documented-only (paused, 0 live interviews, untouched live defaults): no Live AI interviewer section.
+    const docRes = await getStudyExport(
+      new Request(`${ORIGIN}/api/export/studies/${STUDY_ID}?format=interview-protocol&version=1`, {
+        headers: { [ACCESS_ASSERTION_HEADER]: token },
+      }),
+      { params: Promise.resolve({ id: STUDY_ID }) },
+    );
+    expect(docRes.status).toBe(200);
+    expect(docRes.headers.get('Content-Disposition')).toContain('keeping-up-with-work-interview-protocol.md');
+    const docMd = await docRes.text();
+    expect(docMd).toContain('# Ward Handover Transcripts — interview protocol');
+    expect(docMd).toContain('## Research context');
+    expect(docMd).toContain('## Interview guide');
+    expect(docMd).not.toContain('## Live AI interviewer');
+    expect(docMd).toBe(renderInterviewProtocolMarkdown(rev1, new Map([[adaPerson.id, adaPerson]])));
+
+    // Default (current revision 2) is live-configured: includes Live AI interviewer details.
+    const liveRes = await getStudyExport(
+      new Request(`${ORIGIN}/api/export/studies/${STUDY_ID}?format=interview-protocol`, {
+        headers: { [ACCESS_ASSERTION_HEADER]: token },
+      }),
+      { params: Promise.resolve({ id: STUDY_ID }) },
+    );
+    expect(liveRes.status).toBe(200);
+    const liveMd = await liveRes.text();
+    expect(liveMd).toContain('# Keeping up with work — interview protocol');
+    expect(liveMd).toContain('## Live AI interviewer');
+    expect(liveMd).toContain('Interviewer model: gemini-4-carbon (gemini)');
+
+    // Analysis protocol Markdown for version 1 includes research question, focus, models, and codebook definition + author.
+    const analysisRes = await getStudyExport(
+      new Request(`${ORIGIN}/api/export/studies/${STUDY_ID}?format=analysis-protocol&version=1`, {
+        headers: { [ACCESS_ASSERTION_HEADER]: token },
+      }),
+      { params: Promise.resolve({ id: STUDY_ID }) },
+    );
+    expect(analysisRes.status).toBe(200);
+    expect(analysisRes.headers.get('Content-Disposition')).toContain('-analysis-protocol.md');
+    const analysisMd = await analysisRes.text();
+    expect(analysisMd).toContain('# Ward Handover Transcripts — analysis protocol');
+    expect(analysisMd).toContain('Trace unspoken handover conventions.');
+    expect(analysisMd).toContain('**Bed hold** (`code-bed`, added by Ada) — Informal bed reservation before admission.');
+    expect(analysisMd).toBe(renderAnalysisProtocolMarkdown(rev1, new Map([[adaPerson.id, adaPerson]])));
+
+    // Invalid and missing versions fail cleanly.
+    const badVersion = await getStudyExport(
+      new Request(`${ORIGIN}/api/export/studies/${STUDY_ID}?format=interview-protocol&version=0`, {
+        headers: { [ACCESS_ASSERTION_HEADER]: token },
+      }),
+      { params: Promise.resolve({ id: STUDY_ID }) },
+    );
+    expect(badVersion.status).toBe(400);
+
+    const missingVersion = await getStudyExport(
+      new Request(`${ORIGIN}/api/export/studies/${STUDY_ID}?format=analysis-protocol&version=99`, {
+        headers: { [ACCESS_ASSERTION_HEADER]: token },
+      }),
+      { params: Promise.resolve({ id: STUDY_ID }) },
+    );
+    expect(missingVersion.status).toBe(404);
+
+    // study.zip includes interview-protocol/version-<v>.md and analysis-protocol/version-<v>.md in archive & manifest.json.
+    const zipRes = await getStudyExport(
+      new Request(`${ORIGIN}/api/export/studies/${STUDY_ID}`, {
+        headers: { [ACCESS_ASSERTION_HEADER]: token },
+      }),
+      { params: Promise.resolve({ id: STUDY_ID }) },
+    );
+    expect(zipRes.status).toBe(200);
+    const zip = await JSZip.loadAsync(await zipRes.arrayBuffer());
+    expect(await zip.file('interview-protocol/version-1.md')?.async('string')).toBe(docMd);
+    expect(await zip.file('interview-protocol/version-2.md')?.async('string')).toBe(liveMd);
+    expect(await zip.file('analysis-protocol/version-1.md')?.async('string')).toBe(analysisMd);
+    const readme = await zip.file('README.md')!.async('string');
+    expect(readme).toContain('`interview-protocol/version-<v>.md`');
+    expect(readme).toContain('`analysis-protocol/version-<v>.md`');
+    const manifest = JSON.parse(await zip.file('manifest.json')!.async('string')) as StudyExportManifest;
+    expect(manifest.files.map((f) => f.name)).toEqual(
+      expect.arrayContaining([
+        'interview-protocol/version-1.md',
+        'interview-protocol/version-2.md',
+        'analysis-protocol/version-1.md',
+        'analysis-protocol/version-2.md',
+      ]),
+    );
   });
 });

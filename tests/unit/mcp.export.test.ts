@@ -187,3 +187,29 @@ it('exports a saved-revision-referenced stimulus with v8 and never exposes an up
   snapshotDrift = true;
   expect(await readStudyExport(port, ADA, { studyId, artifact: 'stimulus', stimulusId, expectedSnapshot: snapshot })).toEqual({ status: 'changed' });
 });
+
+it('renders standalone interview-protocol and analysis-protocol Markdown artifacts over MCP readStudyExport', async () => {
+  const revision = revisionBy(ADA, { studyId });
+  const port: Pick<WorkspaceMethods, 'readExportStudy' | 'readExportInterviews'> = {
+    readExportStudy: async () => ({ ...found, interviewCount: 0, revisions: [revision] }),
+    readExportInterviews: async () => ({ status: 'page', items: [], nextCursor: null }),
+  };
+
+  const iproto = await readStudyExport(port, ADA, { studyId, artifact: 'interview-protocol' });
+  expect(iproto).toMatchObject({
+    status: 'artifact',
+    snapshot,
+    artifact: 'interview-protocol',
+    version: 1,
+    markdown: expect.stringContaining('# Keeping up with work — interview protocol'),
+  });
+
+  const aproto = await readStudyExport(port, ADA, { studyId, artifact: 'analysis-protocol' });
+  expect(aproto).toMatchObject({
+    status: 'artifact',
+    snapshot,
+    artifact: 'analysis-protocol',
+    version: 1,
+    markdown: expect.stringContaining('# Keeping up with work — analysis protocol'),
+  });
+});

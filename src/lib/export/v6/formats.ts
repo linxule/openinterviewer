@@ -16,6 +16,7 @@ import {
 import { shortInterviewId } from '@/lib/interviewId';
 import type { Person } from '@/lib/people/types';
 import { renderConsentPage } from '@/lib/protocol/consentPage';
+import { isLiveInterviewConfigured } from '@/lib/protocol/slices';
 import type { Code, GuideItem, ModelChoice, StudyRevision } from '@/lib/protocol/types';
 import {
   effectivePassages,
@@ -210,6 +211,14 @@ export function instructionsEntryName(version: number): string {
   return `instructions/version-${version}.md`;
 }
 
+export function interviewProtocolEntryName(version: number): string {
+  return `interview-protocol/version-${version}.md`;
+}
+
+export function analysisProtocolEntryName(version: number): string {
+  return `analysis-protocol/version-${version}.md`;
+}
+
 export function stimulusEntryName(stimulusId: string): string {
   return `stimulus/${stimulusId}.html`;
 }
@@ -352,6 +361,140 @@ export function renderInstructionsMarkdown(
     }
     lines.push('');
   }
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+export function renderInterviewProtocolMarkdown(
+  revision: StudyRevision,
+  peopleById: ReadonlyMap<string, Person>,
+  options?: { liveCollectionUsed?: boolean },
+): string {
+  const { protocol } = revision;
+  const savedBy = revision.createdBy === 'upgrade'
+    ? 'upgrade to 6.0'
+    : personName(peopleById, revision.createdBy.by);
+
+  const lines: string[] = [
+    `# ${escapeMarkdownInline(protocol.name)} — interview protocol`,
+    '',
+    `- Study ID: ${escapeMarkdownInline(revision.studyId)}`,
+    `- Version: ${revision.revision}`,
+    `- Saved: ${isoUtc(revision.createdAt) ?? 'unknown'}`,
+    `- Saved by: ${escapeMarkdownInline(savedBy)}`,
+    '',
+    '## Research context',
+    '',
+    `- Research question: ${escapeMarkdownInline(protocol.researchQuestion || 'none')}`,
+    ...(protocol.description ? [`- Description: ${escapeMarkdownInline(protocol.description)}`] : []),
+    ...(protocol.topicAreas.length > 0
+      ? [`- Topic areas: ${protocol.topicAreas.map(escapeMarkdownInline).join('; ')}`]
+      : []),
+    ...(protocol.parentStudyId
+      ? [`- Follow-up to study: ${escapeMarkdownInline(protocol.parentStudyId)}`]
+      : []),
+    '',
+    '## Interview guide',
+    '',
+  ];
+
+  if (protocol.guide.length === 0) {
+    lines.push('No guide items.', '');
+  } else {
+    protocol.guide.forEach((item, index) => {
+      lines.push(...renderGuideItemLine(item, index + 1));
+    });
+    lines.push('');
+  }
+
+  if (protocol.stimulus) {
+    const { stimulus } = protocol;
+    lines.push(
+      '## Prototype stimulus',
+      '',
+      `- Title: ${escapeMarkdownInline(stimulus.title || 'none')}`,
+      `- Task: ${escapeMarkdownInline(stimulus.task || 'none')}`,
+      stimulus.source.kind === 'url'
+        ? `- Source: External URL (${escapeMarkdownInline(stimulus.source.url)})`
+        : `- Source: Uploaded HTML (\`${stimulusEntryName(stimulus.source.stimulusId)}\`, SHA-256 \`${stimulus.source.sha256}\`)`,
+      ...(stimulus.source.kind === 'html' && stimulus.source.observeInteractions === true
+        ? ['- Observed interactions: enabled']
+        : []),
+      '',
+    );
+  }
+
+  if (Boolean(options?.liveCollectionUsed) || isLiveInterviewConfigured(protocol)) {
+    lines.push(
+      '## Live AI interviewer',
+      '',
+      `- Languages: ${protocol.languages.map((lang) => `${LANGUAGE_ENGLISH_NAMES[lang]} (${LANGUAGE_TAGS[lang]})`).join(', ')}`,
+      `- Interviewer model: ${escapeMarkdownInline(protocol.models.interview.model)} (${protocol.models.interview.provider})`,
+      `- Interviewer reasoning: ${protocol.conversationReasoning}`,
+      `- Voice input: ${protocol.voice}`,
+      `- Spoken interviewer questions: ${protocol.interviewerVoice ?? 'off'}`,
+      `- Unfinished interviews: ${protocol.unfinished}`,
+      ...(protocol.researcherContact ? [`- Researcher contact: ${escapeMarkdownInline(protocol.researcherContact)}`] : []),
+      '',
+    );
+    if (protocol.instructions.length === 0) {
+      lines.push('No custom instruction blocks.', '');
+    } else {
+      for (const block of protocol.instructions) {
+        lines.push(`### ${escapeMarkdownInline(block.title || 'Untitled instruction')}`, '', quoteBlock(block.text), '');
+      }
+    }
+  }
+
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+export function renderAnalysisProtocolMarkdown(
+  revision: StudyRevision,
+  peopleById: ReadonlyMap<string, Person>,
+): string {
+  const { protocol } = revision;
+  const savedBy = revision.createdBy === 'upgrade'
+    ? 'upgrade to 6.0'
+    : personName(peopleById, revision.createdBy.by);
+
+  const lines: string[] = [
+    `# ${escapeMarkdownInline(protocol.name)} — analysis protocol`,
+    '',
+    `- Study ID: ${escapeMarkdownInline(revision.studyId)}`,
+    `- Version: ${revision.revision}`,
+    `- Saved: ${isoUtc(revision.createdAt) ?? 'unknown'}`,
+    `- Saved by: ${escapeMarkdownInline(savedBy)}`,
+    '',
+    '## Research question',
+    '',
+    escapeMarkdownInline(protocol.researchQuestion || 'none'),
+    '',
+    '## Reading focus and language',
+    '',
+    `- Output language: ${LANGUAGE_ENGLISH_NAMES[protocol.reading.language]} (${LANGUAGE_TAGS[protocol.reading.language]})`,
+    `- Focus: ${escapeMarkdownInline(protocol.reading.focus || 'none')}`,
+    '',
+    '## Analysis models',
+    '',
+    `- Reading model: ${escapeMarkdownInline(protocol.models.reading.model)} (${protocol.models.reading.provider})`,
+    `- Comparison model: ${escapeMarkdownInline(protocol.models.crossCase.model)} (${protocol.models.crossCase.provider})`,
+    `- Explore model: ${escapeMarkdownInline(protocol.models.explore.model)} (${protocol.models.explore.provider})`,
+    '',
+    '## Codebook',
+    '',
+  ];
+
+  if (protocol.reading.codebook.length === 0) {
+    lines.push('No codes in this version.', '');
+  } else {
+    for (const code of protocol.reading.codebook) {
+      const def = code.definition ? ` — ${escapeMarkdownInline(code.definition)}` : '';
+      const author = personName(peopleById, code.addedBy);
+      lines.push(`- **${escapeMarkdownInline(code.label)}** (\`${code.id}\`, added by ${escapeMarkdownInline(author)})${def}`);
+    }
+    lines.push('');
+  }
+
   return `${lines.join('\n').trimEnd()}\n`;
 }
 
@@ -1507,7 +1650,9 @@ Timestamps are ISO 8601 UTC. Unrecorded fields (such as per-turn served models o
 - \`README.md\`: this data dictionary.
 - \`study.json\`: study versions, protocols, codebook, cross-interview comparisons, pattern decisions, study/code/pattern memos, and cited people.
 - \`consent/version-<v>-<lang>.md\`: the consent page rendered from each saved version in each of its languages.
-- \`instructions/version-<v>.md\`: each saved version's research question, interview guide, interviewer instruction blocks, prototype stimulus (when configured), reading focus, and codebook.
+- \`interview-protocol/version-<v>.md\`: each saved version's standalone interview protocol (research context, interview guide, prototype stimulus, and live AI interviewer settings when live collection is configured or used).
+- \`analysis-protocol/version-<v>.md\`: each saved version's standalone analysis protocol (research question, reading focus and output language, analysis models, and codebook with definitions and authors).
+- \`instructions/version-<v>.md\`: each saved version's combined protocol appendix (research question, interview guide, interviewer instruction blocks, prototype stimulus, reading focus, and codebook).
 - \`stimulus/<id>.html\`: uploaded HTML prototype stimuli referenced by saved versions, when present.
 - \`transcripts.md\`: every kept interview in permanent number order (\`Interview 1\`, \`Interview 2\`, …), with turns quoted verbatim and a closing completion marker.
 - \`interviews.jsonl\`: one JSON object per kept interview (${EXPORT_INTERVIEW_V2_SCHEMA}), with exact turn text, imported provenance (\`imported\`), speaker labels (\`speaker\`) and recording offsets in milliseconds (\`offsetMs\`), participant-reported prototype milestones (\`stimulusEvents\`), profile values, readings, passages, researcher decisions, and memos.

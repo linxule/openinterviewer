@@ -19,6 +19,11 @@ import {
   type QueueCapture,
 } from './jobFixtures';
 import { resolveProviderRoute } from '../../src/lib/providers/endpoint';
+import {
+  extractAnalysisProtocol,
+  extractInterviewProtocol,
+  extractStudyFraming,
+} from '../../src/lib/protocol/slices';
 import { CODE, OTHER_CODE, STUDY, seedInterview, seedWorkspace } from './marksFixtures';
 import { EDITOR, OWNER, READER, ROOT, asPerson } from './peopleFixtures';
 import { createDurableWorkspaceMethods, createDurableWorkspaceStore } from '../../src/lib/storage/durableObject';
@@ -1514,5 +1519,230 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
       claimNonce: 'nonce_hist_strict_0001',
       now: Date.now(),
     })).toEqual({ status: 'corrupt' });
+  });
+
+  it('computes O(1) readingStatus on listInterviews across imported, running, failed, ready, and 5.x interviews', async () => {
+    const stub = workspaceStub();
+    // 1. Freshly imported interview starts with readingStatus: 'none'.
+    const imported = await stub.importInterview({
+      actor: EDITOR,
+      studyId: STUDY,
+      idempotencyKey: 'import_reading_status_01',
+      language: 'en',
+      turns: [
+        { role: 'interviewer', text: 'How did the shift go?' },
+        { role: 'participant', text: 'We improvised a paper checklist.' },
+      ],
+      now: T0,
+    });
+    expect(imported).toMatchObject({
+      status: 'imported',
+      interview: { readingStatus: 'none' },
+    });
+    if (imported.status !== 'imported') throw new Error(imported.status);
+    const ivId = imported.interview.id;
+
+    const statusOf = async (id: string) => {
+      const listed = await stub.listInterviews({ actor: READER, studyId: STUDY });
+      if (listed.status !== 'interviews') throw new Error(listed.status);
+      return listed.interviews.find((item) => item.id === id)?.readingStatus;
+    };
+
+    expect(await statusOf(ivId)).toBe('none');
+
+    // 2. Request reading -> 'running'.
+    const req1 = await stub.requestReading({
+      actor: EDITOR,
+      interviewId: ivId,
+      expectedGeneration: 0,
+      idempotencyKey: 'read_status_run_0000001',
+      budget: BUDGET,
+      now: T0 + 1,
+    });
+    if (req1.status !== 'accepted') throw new Error(req1.status);
+    expect(await statusOf(ivId)).toBe('running');
+
+    // 3. Settle run 1 as failed -> 'failed'.
+    expect(await stub.claimRun({
+      runId: req1.runId,
+      recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+      claimNonce: 'nonce_rs_1',
+      now: T0 + 2,
+    })).toMatchObject({ status: 'claimed' });
+    expect(await stub.settleRun({
+      runId: req1.runId,
+      recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+      claimNonce: 'nonce_rs_1',
+      outcome: { kind: 'failed', failureKind: 'provider' },
+      now: T0 + 3,
+    })).toMatchObject({ status: 'written' });
+    expect(await statusOf(ivId)).toBe('failed');
+
+    // 4. Request generation 2 and settle complete -> 'ready'.
+    const req2 = await stub.requestReading({
+      actor: EDITOR,
+      interviewId: ivId,
+      expectedGeneration: 1,
+      idempotencyKey: 'read_status_run_0000002',
+      budget: BUDGET,
+      now: T0 + 4,
+    });
+    if (req2.status !== 'accepted') throw new Error(req2.status);
+    expect(await statusOf(ivId)).toBe('running');
+    expect(await stub.claimRun({
+      runId: req2.runId,
+      recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+      claimNonce: 'nonce_rs_2',
+      now: T0 + 5,
+    })).toMatchObject({ status: 'claimed' });
+    expect(await stub.startRun({
+      runId: req2.runId,
+      recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+      claimNonce: 'nonce_rs_2',
+      requiredRemainingMs: 1_000,
+      now: T0 + 5,
+    })).toMatchObject({ status: 'started' });
+    expect(await stub.settleRun({
+      runId: req2.runId,
+      recoveryEpoch: testEnv.ANALYSIS_RECOVERY_EPOCH,
+      claimNonce: 'nonce_rs_2',
+      outcome: {
+        kind: 'reading',
+        reading: { summary: 'Improvised paper checklist.', passages: [] },
+        execution: { release: '6.10.0', model: 'gemini-4-carbon-001', routedProvider: null },
+      },
+      now: T0 + 6,
+    })).toMatchObject({ status: 'written' });
+    expect(await statusOf(ivId)).toBe('ready');
+
+    // 5. Legacy 5.x record with synthesis reports 'ready'.
+    const v5Id = 'iv-v5-ready';
+    const v5Record = JSON.stringify({
+      id: v5Id,
+      studyId: STUDY,
+      status: 'completed',
+      createdAt: T0,
+      completedAt: T0,
+      messages: [],
+      synthesis: { summary: 'Legacy v5 summary' },
+    });
+    await sql(
+      `INSERT INTO interviews (id, study_id, record_json, fingerprint, created_at, completed_at, number)
+       VALUES (?, ?, ?, 'fp-v5', ?, ?, 99)`,
+      v5Id,
+      STUDY,
+      v5Record,
+      T0,
+      T0,
+    );
+    await sql(`UPDATE studies SET next_interview_number = 100 WHERE id = ?`, STUDY);
+    expect(await statusOf(v5Id)).toBe('ready');
+    await assertCleanReferences();
+  });
+
+  it('deduplicates active requestCrossCase runs across interview-only protocol revisions while returning busy when analysis protocol or researchQuestion changed', async () => {
+    const stub = workspaceStub();
+    await seedCleanInterview('int-dedup-1', [{ i: 'Q?' }, { p: 'We kept a shared notebook.' }], { number: 1 });
+    await stub.addPassage({
+      actor: OWNER,
+      interviewId: 'int-dedup-1',
+      span: { turn: 2, start: 0, end: 26 },
+      code: { codeId: CODE.id },
+      now: T0,
+    });
+
+    const first = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-dedup-1'],
+      idempotencyKey: 'cc_dedup_key_0000000001',
+      budget: BUDGET,
+      now: T0 + 1,
+    });
+    expect(first.status).toBe('accepted');
+    if (first.status !== 'accepted') throw new Error(first.status);
+
+    // Fix a thank-you typo via saveInterviewProtocol (advances study revision without touching analysis slice or RQ).
+    const read1 = await stub.readStudy({ actor: EDITOR, studyId: STUDY });
+    if (read1.status !== 'found') throw new Error(read1.status);
+    const ipBase = extractInterviewProtocol(read1.current.protocol);
+    const thankYouFixed = Object.fromEntries(
+      read1.current.protocol.languages.map((lang) => [lang, 'Thank you very much!']),
+    );
+    expect(await stub.saveInterviewProtocol({
+      actor: EDITOR,
+      studyId: STUDY,
+      base: ipBase,
+      interview: { ...ipBase, thankYou: thankYouFixed },
+      idempotencyKey: 'cc_dedup_ip_save_000001',
+      now: T0 + 2,
+    })).toMatchObject({ status: 'saved' });
+
+    // Requesting the identical comparison under a fresh key deduplicates to the active run!
+    const deduped = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-dedup-1'],
+      idempotencyKey: 'cc_dedup_key_0000000002',
+      budget: BUDGET,
+      now: T0 + 3,
+    });
+    expect(deduped).toEqual({ status: 'existing', runId: first.runId });
+
+    // Changing reading.focus via saveAnalysisProtocol makes a new comparison request return busy while the older run is active.
+    const read2 = await stub.readStudy({ actor: EDITOR, studyId: STUDY });
+    if (read2.status !== 'found') throw new Error(read2.status);
+    const apBase = extractAnalysisProtocol(read2.current.protocol);
+    expect(await stub.saveAnalysisProtocol({
+      actor: EDITOR,
+      studyId: STUDY,
+      base: apBase,
+      analysis: {
+        ...apBase,
+        reading: { ...apBase.reading, focus: 'A brand new reading focus.' },
+      },
+      idempotencyKey: 'cc_dedup_ap_save_000001',
+      now: T0 + 4,
+    })).toMatchObject({ status: 'saved' });
+
+    const afterFocusChange = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-dedup-1'],
+      idempotencyKey: 'cc_dedup_key_0000000003',
+      budget: BUDGET,
+      now: T0 + 5,
+    });
+    expect(afterFocusChange).toEqual({ status: 'busy' });
+
+    // Revert reading.focus back, then change researchQuestion via saveStudyFraming: also returns busy!
+    const read3 = await stub.readStudy({ actor: EDITOR, studyId: STUDY });
+    if (read3.status !== 'found') throw new Error(read3.status);
+    expect(await stub.saveAnalysisProtocol({
+      actor: EDITOR,
+      studyId: STUDY,
+      base: extractAnalysisProtocol(read3.current.protocol),
+      analysis: apBase,
+      idempotencyKey: 'cc_dedup_ap_save_000002',
+      now: T0 + 6,
+    })).toMatchObject({ status: 'saved' });
+    const frBase = extractStudyFraming(read3.current.protocol);
+    expect(await stub.saveStudyFraming({
+      actor: EDITOR,
+      studyId: STUDY,
+      base: frBase,
+      framing: { ...frBase, researchQuestion: 'A different research question?' },
+      idempotencyKey: 'cc_dedup_fr_save_000001',
+      now: T0 + 7,
+    })).toMatchObject({ status: 'saved' });
+
+    expect(await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-dedup-1'],
+      idempotencyKey: 'cc_dedup_key_0000000004',
+      budget: BUDGET,
+      now: T0 + 8,
+    })).toEqual({ status: 'busy' });
   });
 });

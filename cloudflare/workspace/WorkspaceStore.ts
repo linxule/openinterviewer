@@ -332,6 +332,18 @@ export class WorkspaceStore extends DurableObject<WorkspaceEnv> {
   async listRevisions(input: M.ListRevisionsInput): Promise<ObjectReply<'listRevisions'>> {
     return this.researcher('listRevisions', input, study, revisions.listRevisions);
   }
+  async createStudy(input: M.CreateStudyInput): Promise<ObjectReply<'createStudy'>> {
+    return this.researcher('createStudy', input, project, revisions.createStudy);
+  }
+  async saveStudyFraming(input: M.SaveStudyFramingInput): Promise<ObjectReply<'saveStudyFraming'>> {
+    return this.researcher('saveStudyFraming', input, study, revisions.saveStudyFraming);
+  }
+  async saveInterviewProtocol(input: M.SaveInterviewProtocolInput): Promise<ObjectReply<'saveInterviewProtocol'>> {
+    return this.researcher('saveInterviewProtocol', input, study, revisions.saveInterviewProtocol);
+  }
+  async saveAnalysisProtocol(input: M.SaveAnalysisProtocolInput): Promise<ObjectReply<'saveAnalysisProtocol'>> {
+    return this.researcher('saveAnalysisProtocol', input, study, revisions.saveAnalysisProtocol);
+  }
   async saveRevision(input: M.SaveRevisionInput): Promise<ObjectReply<'saveRevision'>> {
     return this.researcher('saveRevision', input, saveTarget, revisions.saveRevision);
   }

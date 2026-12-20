@@ -10,7 +10,9 @@ import { ExportSnapshotChangedError, ExportStorageUnavailableError } from './htt
 export { ExportSnapshotChangedError, ExportStorageUnavailableError };
 import { createZipStream, type ZipStream, type ZipStreamLimits } from '../zipStream';
 import { escapeMarkdownInline } from '../transcriptsMarkdown';
+import { isLiveInterviewConfigured } from '@/lib/protocol/slices';
 import {
+  analysisProtocolEntryName,
   buildCodesV2Csv,
   buildExportV2Readme,
   buildStudyExportContext,
@@ -21,6 +23,7 @@ import {
   EXPORT_V2_SCHEMA,
   instructionsEntryName,
   interviewMemosV2CsvRows,
+  interviewProtocolEntryName,
   interviewsV2CsvHeader,
   interviewsV2CsvRow,
   memosV2CsvHeader,
@@ -31,8 +34,10 @@ import {
   readingsV2CsvHeader,
   readingsV2CsvRows,
   recordCodeUsage,
+  renderAnalysisProtocolMarkdown,
   renderConsentPageMarkdown,
   renderInstructionsMarkdown,
+  renderInterviewProtocolMarkdown,
   slugifyExportName,
   stimulusEntryName,
   studyMemosV2CsvRows,
@@ -66,6 +71,8 @@ export type SingleStudyFormat =
   | 'passages-csv'
   | 'codes-csv'
   | 'memos-csv';
+
+export type ProtocolStudyFormat = 'interview-protocol' | 'analysis-protocol';
 
 function partCursorAdvances(prev: ExportItemPartCursor, next: ExportItemPartCursor): boolean {
   if (next.interviewNumber !== prev.interviewNumber) return false;
@@ -298,6 +305,8 @@ async function writeStudyEntries(
   const stimuli = study.stimuli ?? [];
   if (prefix) await zip.addDirectory(prefix);
   await zip.addDirectory(`${prefix}consent/`);
+  await zip.addDirectory(`${prefix}interview-protocol/`);
+  await zip.addDirectory(`${prefix}analysis-protocol/`);
   await zip.addDirectory(`${prefix}instructions/`);
   if (stimuli.length > 0) {
     await zip.addDirectory(`${prefix}stimulus/`);
@@ -342,6 +351,7 @@ async function writeStudyEntries(
   let readingCount = 0;
   let passageCount = 0;
   let interviewMemoCount = 0;
+  let liveInterviewCount = 0;
   const interviewNumbers: number[] = [];
 
   // Pass 1: transcripts.md + accumulate exact counts and code usage.
@@ -350,6 +360,9 @@ async function writeStudyEntries(
     let count = 0;
     for await (const page of pages()) {
       for (const item of page) {
+        if (item.transcript.kind === 'turns' || item.transcript.kind === 'v5') {
+          liveInterviewCount += 1;
+        }
         const projected = projectExportInterview(ctx, item);
         interviewNumbers.push(projected.interview.number);
         count += 1;
@@ -365,6 +378,22 @@ async function writeStudyEntries(
     yield transcriptsV2Footer(studyId, count);
   }
   await addHashedFile(zip, manifestFiles, `${prefix}transcripts.md`, transcriptChunks());
+
+  const liveCollectionUsed = study.study.collecting === 'open' || liveInterviewCount > 0;
+  for (const rev of study.revisions) {
+    await addHashedFile(
+      zip,
+      manifestFiles,
+      `${prefix}${interviewProtocolEntryName(rev.revision)}`,
+      renderInterviewProtocolMarkdown(rev, ctx.peopleById, { liveCollectionUsed }),
+    );
+    await addHashedFile(
+      zip,
+      manifestFiles,
+      `${prefix}${analysisProtocolEntryName(rev.revision)}`,
+      renderAnalysisProtocolMarkdown(rev, ctx.peopleById),
+    );
+  }
 
   async function* replayProjected(
     header: string,
@@ -505,7 +534,8 @@ export interface StudySingleExportOptions {
   port: Pick<WorkspaceMethods, 'readExportStudy' | 'readExportInterviews'>;
   actor: Actor;
   found: FoundExportStudy;
-  format: SingleStudyFormat;
+  format: SingleStudyFormat | ProtocolStudyFormat;
+  version?: number;
   pageSize?: number;
   exportedAt?: Date;
   onError?: (error: unknown) => void;
@@ -536,6 +566,32 @@ export function createStudySingleExportStream(options: StudySingleExportOptions)
 
   const run = async () => {
     const { format } = options;
+    if (format === 'analysis-protocol' || format === 'interview-protocol') {
+      const targetVersion = options.version ?? options.found.study.revision;
+      const revision = ctx.revisionsByNumber.get(targetVersion);
+      if (!revision) throw new ExportStorageUnavailableError();
+      if (format === 'analysis-protocol') {
+        await verifyStudySnapshot(options.port, options.actor, studyId, options.found.snapshot);
+        await write(renderAnalysisProtocolMarkdown(revision, ctx.peopleById));
+        await writer.close();
+        return;
+      }
+      let liveCollectionUsed = options.found.study.collecting === 'open';
+      if (!liveCollectionUsed && !isLiveInterviewConfigured(revision.protocol) && options.found.interviewCount > 0) {
+        for await (const page of pages()) {
+          for (const item of page) {
+            if (item.transcript.kind === 'turns' || item.transcript.kind === 'v5') {
+              liveCollectionUsed = true;
+            }
+          }
+        }
+      }
+      await verifyStudySnapshot(options.port, options.actor, studyId, options.found.snapshot);
+      await write(renderInterviewProtocolMarkdown(revision, ctx.peopleById, { liveCollectionUsed }));
+      await writer.close();
+      return;
+    }
+
     if (format === 'codes-csv') {
       const usage = createCodeUsageAccumulator();
       for await (const page of pages()) {
@@ -689,7 +745,7 @@ export function createProjectExportZipStream(options: ProjectExportZipOptions): 
       `- Exported: ${exportedAt.toISOString()}`,
       `- Studies: ${options.prepared.studyIds.length}`,
       '',
-      'Each study folder holds its own open-format tables (`interviews.csv`, `turns.csv`, `readings.csv`, `passages.csv`, `codes.csv`, `memos.csv`), `interviews.jsonl`, `transcripts.md`, `consent/`, `instructions/`, `study.json`, `README.md`, and `manifest.json`.',
+      'Each study folder holds its own open-format tables (`interviews.csv`, `turns.csv`, `readings.csv`, `passages.csv`, `codes.csv`, `memos.csv`), `interviews.jsonl`, `transcripts.md`, `consent/`, `interview-protocol/`, `analysis-protocol/`, `instructions/`, `study.json`, `README.md`, and `manifest.json`.',
       '`project-manifest.json` is written last after verifying that the project and every study snapshot remained unchanged.',
       '',
     ];

@@ -12,6 +12,7 @@ import type { InterviewLanguage } from '@/lib/i18n/languages';
 import type { Action } from '../people/actions';
 import type { Actor, Membership, Person, ProjectRole } from '@/lib/people/types';
 import type { Code, ModelChoice, Protocol, ProtocolStimulus, StudyRevision } from '@/lib/protocol/types';
+import type { AnalysisProtocolSlice, InterviewProtocolSlice, StudyFraming } from '@/lib/protocol/slices';
 import type { ConsentPageView } from '@/lib/protocol/consentPage';
 import type { Execution, ImportedTurn, Interview, Session, SessionEnd, Turn } from '@/lib/conversation/types';
 import type { StimulusMilestoneEvent } from '@/lib/stimulus/bridge';
@@ -188,9 +189,84 @@ export type RevisionSummary = {
   interviews: number;
   /** Sessions open now under it. */
   inProgress: number;
+  /** Whether this version changed the interview protocol slice relative to its predecessor (`true` on the first version). */
+  interviewChanged?: boolean;
+  /** Whether this version changed any rendered consent page relative to its predecessor (`true` on the first version). */
+  consentChanged?: boolean;
 };
 export type ListRevisionsInput = { actor: Actor; studyId: string; now: number };
 export type ListRevisionsReply = ResearcherReply<{ status: 'revisions'; revisions: RevisionSummary[]; people: Person[] }>;
+
+/**
+ * Creates a study at `revision = 1` with `startingProtocol` defaults and
+ * `collecting` defaulting to `'paused'`.
+ * Deploy skew:
+ * - New Worker -> Old DO: Old DO lacks `createStudy`, so `durableObject.ts`
+ *   maps the missing method deterministically to `unavailable` without half-writing.
+ * - Old Worker -> New DO: Old Worker does not call `createStudy`.
+ */
+export type CreateStudyInput = {
+  actor: Actor;
+  projectId: string;
+  studyId: string;
+  name: string;
+  ground?: Ground;
+  researchQuestion?: string;
+  description?: string;
+  collecting?: Collecting;
+  idempotencyKey: string;
+  now: number;
+};
+export type CreateStudyReply = ResearcherReply<
+  | { status: 'created'; studyId: string; revision: 1 }
+  | { status: 'stale'; current: StudyRevision; people: Person[] }
+  | { status: 'key-reused' }
+>;
+
+export type SliceSaveReply = ResearcherReply<
+  | { status: 'saved'; revision: number; current: StudyRevision; people: Person[] }
+  | { status: 'stale'; current: StudyRevision; people: Person[] }
+  | { status: 'key-reused' }
+>;
+
+/**
+ * Scoped slice-CAS saves (`saveStudyFraming`, `saveInterviewProtocol`,
+ * `saveAnalysisProtocol`). Each compares only its own slice against `base`,
+ * merges onto `current.protocol`, validates, and appends the next revision.
+ * Deploy skew:
+ * - New Worker -> Old DO: Old DO lacks these methods, so `durableObject.ts`
+ *   maps missing-method errors deterministically to `unavailable`.
+ * - Old Worker -> New DO: Old Worker continues calling `saveRevisionV8` / `saveRevision`.
+ */
+export type SaveStudyFramingInput = {
+  actor: Actor;
+  studyId: string;
+  base: StudyFraming;
+  framing: StudyFraming;
+  idempotencyKey: string;
+  now: number;
+};
+export type SaveStudyFramingReply = SliceSaveReply;
+
+export type SaveInterviewProtocolInput = {
+  actor: Actor;
+  studyId: string;
+  base: InterviewProtocolSlice;
+  interview: InterviewProtocolSlice;
+  idempotencyKey: string;
+  now: number;
+};
+export type SaveInterviewProtocolReply = SliceSaveReply;
+
+export type SaveAnalysisProtocolInput = {
+  actor: Actor;
+  studyId: string;
+  base: AnalysisProtocolSlice;
+  analysis: AnalysisProtocolSlice;
+  idempotencyKey: string;
+  now: number;
+};
+export type SaveAnalysisProtocolReply = SliceSaveReply;
 
 /**
  * Creating a study is saving its first version (`expectedRevision: 0`) in a project.
@@ -297,11 +373,14 @@ export type RevokeLinkReply = ResearcherReply<{ status: 'revoked'; ended: number
 
 // ---------- Interviews ----------
 
+export type InterviewReadingStatus = 'ready' | 'running' | 'failed' | 'none';
+
 export type InterviewListItem = Interview & {
   /** When it ended (6.0) or was saved (5.x). */
   completedAt: number;
   revision?: number | null;
   link?: { id: string; label: string } | null;
+  readingStatus?: InterviewReadingStatus;
 };
 
 export type ListInterviewsInput = { actor: Actor; studyId: string; cursor?: string };
@@ -931,6 +1010,10 @@ export type MethodTypes = {
   readStudy: { input: ReadStudyInput; reply: ReadStudyReply };
   readRevision: { input: ReadRevisionInput; reply: ReadRevisionReply };
   listRevisions: { input: ListRevisionsInput; reply: ListRevisionsReply };
+  createStudy: { input: CreateStudyInput; reply: CreateStudyReply };
+  saveStudyFraming: { input: SaveStudyFramingInput; reply: SaveStudyFramingReply };
+  saveInterviewProtocol: { input: SaveInterviewProtocolInput; reply: SaveInterviewProtocolReply };
+  saveAnalysisProtocol: { input: SaveAnalysisProtocolInput; reply: SaveAnalysisProtocolReply };
   saveRevision: { input: SaveRevisionInput; reply: SaveRevisionReply };
   putStudyStimulus: { input: PutStudyStimulusInput; reply: PutStudyStimulusReply };
   readStudyStimulus: { input: ReadStudyStimulusInput; reply: ReadStudyStimulusReply };
@@ -1016,6 +1099,10 @@ export const METHODS = {
   readStudy: { ...read, action: 'see', inject: 'actor' },
   readRevision: { ...read, action: 'see', inject: 'actor' },
   listRevisions: { ...read, action: 'see', inject: 'now' },
+  createStudy: { ...write, action: 'collect', inject: 'now' },
+  saveStudyFraming: { ...write, action: 'collect', inject: 'now' },
+  saveInterviewProtocol: { ...write, action: 'collect', inject: 'now' },
+  saveAnalysisProtocol: { ...write, action: 'collect', inject: 'now' },
   saveRevision: { ...write, action: 'collect', inject: 'now' },
   putStudyStimulus: { ...write, action: 'collect', inject: 'now', rpcExposed: false },
   readStudyStimulus: { ...read, action: 'see', inject: 'actor', rpcExposed: false },
