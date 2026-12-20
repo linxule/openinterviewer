@@ -39,7 +39,7 @@ const INFLATE_FEED_CHUNK_BYTES = 512;
 
 const DOCUMENT_XML_PATH = 'word/document.xml';
 
-const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
 
 interface ZipEntry {
   dataStart: number;

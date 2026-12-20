@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { FollowupDraftPayload } from '../../src/lib/exploration/types';
+import { createZipStream } from '../../src/lib/export/zipStream';
 import { researcherBridge } from '../../src/lib/mcp/bridge';
 import { MAX_RESULT_BYTES } from '../../src/lib/mcp/limits';
 import { executeSandbox } from '../../src/lib/mcp/sandbox';
@@ -400,4 +401,129 @@ it('imports raw transcript batches on the real store with role, maintenance, upf
       { index: 2, status: 'imported', replayed: true },
     ],
   });
+});
+
+it('imports docxBase64 batches (timed 3-column speaker tables and paragraphs) on the real store with upfront rejection and replay checks', async () => {
+  await sql(`UPDATE studies SET next_interview_number = 2 WHERE id = ?`, STUDY);
+  const editor = researcherBridge(EDITOR, testEnv);
+  const reader = researcherBridge(READER, testEnv);
+  const countInterviews = async () =>
+    Number((await sql<{ n: number }>(`SELECT COUNT(*) AS n FROM interviews WHERE study_id = '${STUDY}'`))[0].n);
+  const before = await countInterviews();
+
+  const WORD_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const para = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+  const table = (rows: string[][]) =>
+    `<w:tbl>${rows.map((cells) => `<w:tr>${cells.map((c) => `<w:tc>${para(c)}</w:tc>`).join('')}</w:tr>`).join('')}</w:tbl>`;
+  const makeDocxBase64 = async (bodyXml: string): Promise<string> => {
+    const xml =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`
+      + `<w:document xmlns:w="${WORD_NS}"><w:body>${bodyXml}</w:body></w:document>`;
+    const zip = createZipStream();
+    const bytesPromise = (async () => {
+      const chunks: Uint8Array[] = [];
+      const readerStream = zip.readable.getReader();
+      for (;;) {
+        const { done, value } = await readerStream.read();
+        if (done) break;
+        chunks.push(value);
+      }
+      let total = 0;
+      for (const chunk of chunks) total += chunk.byteLength;
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return out;
+    })();
+    await zip.addFile('word/document.xml', xml);
+    await zip.finish();
+    const bytes = await bytesPromise;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+    return btoa(binary);
+  };
+
+  const timedTableDocx = await makeDocxBase64(
+    table([
+      ['Time', 'Speaker', 'Transcript'],
+      ['00:00:04', 'Dr. Lin', 'How do you review transcripts?'],
+      ['00:00:12', 'Maya', 'I print the tables and highlight recurring phrases.'],
+    ]),
+  );
+  const opaqueTableDocx = await makeDocxBase64(
+    table([
+      ['Speaker', 'Transcript'],
+      ['Interviewer', 'Any follow-up?'],
+      ['Speaker 2', 'None for now.'],
+    ]),
+  );
+
+  // Upfront opaque-speaker failure on a .docx writes 0 rows.
+  expect(
+    await editor('importInterviews', {
+      studyId: STUDY,
+      language: 'en',
+      items: [
+        {
+          idempotencyKey: 'docx-ok-first',
+          sourceLabel: 'maya.docx',
+          docxBase64: timedTableDocx,
+          speakerMapping: { 'Dr. Lin': 'interviewer', Maya: 'participant' },
+        },
+        { idempotencyKey: 'docx-opaque-second', sourceLabel: 'opaque.docx', docxBase64: opaqueTableDocx },
+      ],
+    }),
+  ).toMatchObject({
+    status: 'invalid-items',
+    errors: [{ index: 1, reason: 'unmapped-speaker', unmappedSpeakers: ['Speaker 2'] }],
+  });
+  expect(await countInterviews()).toBe(before);
+
+  // Valid timed 3-column Word speaker table imports via execute (paidCalls: 0) and preserves offsetMs in SQLite.
+  const docxBatchArgs = {
+    studyId: STUDY,
+    language: 'en',
+    items: [
+      {
+        idempotencyKey: 'mcp-docx-table-1',
+        sourceLabel: 'maya-interview.docx',
+        docxBase64: timedTableDocx,
+        speakerMapping: { 'Dr. Lin': 'interviewer', Maya: 'participant' },
+      },
+    ],
+  };
+  const committed = await executeSandbox('return await oi.interviews.importBatch(args);', docxBatchArgs, editor);
+  expect(committed.stats.paidCalls).toBe(0);
+  expect(committed.result).toMatchObject({
+    status: 'completed',
+    importedCount: 1,
+    replayedCount: 0,
+    failedCount: 0,
+  });
+  expect(await countInterviews()).toBe(before + 1);
+
+  const importedNumber = (committed.result as { results: Array<{ interview: { number: number } }> }).results[0].interview.number;
+  expect(await reader('readInterview', { studyId: STUDY, number: importedNumber })).toMatchObject({
+    status: 'found',
+    transcript: {
+      kind: 'imported',
+      sourceLabel: 'maya-interview.docx',
+      turns: [
+        { role: 'interviewer', speaker: 'Dr. Lin', text: 'How do you review transcripts?', offsetMs: 4000 },
+        { role: 'participant', speaker: 'Maya', text: 'I print the tables and highlight recurring phrases.', offsetMs: 12000 },
+      ],
+    },
+  });
+
+  // Identical replay reports replayed: true and writes no duplicate rows.
+  expect(await editor('importInterviews', docxBatchArgs)).toMatchObject({
+    status: 'completed',
+    importedCount: 1,
+    replayedCount: 1,
+    failedCount: 0,
+  });
+  expect(await countInterviews()).toBe(before + 1);
 });
