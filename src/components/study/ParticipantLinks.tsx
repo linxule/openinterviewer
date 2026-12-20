@@ -123,7 +123,7 @@ export function ParticipantLinks({ studyId, links, readAt, canEdit, port, onMade
           name={made.link.label}
           url={made.url}
           label={S.links.made(made.link.label)}
-          onDismiss={() => { focusNext('make'); setMade(null); }}
+          onDismiss={() => { focusNext(form ? 'name' : 'make'); setMade(null); }}
         />
       ) : null}
 

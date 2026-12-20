@@ -583,4 +583,30 @@ describe('the Protocol place', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
     expect(document.activeElement).toBe(within(consent()).getByRole('textbox', { name: 'Page label' }));
   });
+
+  it('moves focus to Undo when removing the second language leaves a single uneditable language row', () => {
+    open();
+    unfold('Settings');
+    const settings = region('Settings');
+    const languagesList = within(settings).getByRole('list', { name: 'Languages' });
+
+    fireEvent.click(within(languagesList).getByRole('button', { name: /French/ }));
+    fireEvent.click(within(languagesList).getByRole('button', { name: 'Remove, French' }));
+
+    const undo = within(settings).getByRole('button', { name: 'Undo' });
+    expect(within(languagesList).queryAllByRole('button')).toHaveLength(0);
+    expect(document.activeElement).toBe(undo);
+  });
+
+  it('returns focus synchronously to Try it when leaving PracticeInterview via Back to the protocol', async () => {
+    open();
+    const tryIt = screen.getByRole('button', { name: 'Try it' });
+    fireEvent.click(tryIt);
+
+    const back = await screen.findByRole('button', { name: 'Back to the protocol' });
+    fireEvent.click(back);
+
+    const returnedTryIt = screen.getByRole('button', { name: 'Try it' });
+    expect(document.activeElement).toBe(returnedTryIt);
+  });
 });

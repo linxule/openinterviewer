@@ -162,7 +162,9 @@ function Place({
 }: ProtocolPlaceProps) {
   const { studyId, role } = frame;
   const canEdit = role !== 'read';
+  const tryButtonRef = useRef<HTMLButtonElement>(null);
   const focusField = useFocusNext((fieldId: string) => document.getElementById(fieldId));
+  const focusTry = useFocusNext<'try'>(() => tryButtonRef.current);
   const [storage] = useState(() => (drafts === undefined ? tabStorage() : drafts));
   // `by` is who saved the base version, named by the reply that carried it.
   const [base, setBase] = useState<{ number: number; protocol: Protocol; revision: StudyRevision | null; by: string | null }>(() =>
@@ -458,7 +460,7 @@ function Place({
       unsaved={frame.unsaved && base.number === 0}
       ground={shownGround}
       actions={canEdit && !viewingEarlier && !practice ? (
-        <Button onClick={tryIt}>{S.actions.tryIt}</Button>
+        <Button ref={tryButtonRef} onClick={tryIt}>{S.actions.tryIt}</Button>
       ) : undefined}
     >
       {viewingEarlier ? (
@@ -482,7 +484,10 @@ function Place({
               : null
           }
           readStimulus={readStimulus}
-          onBack={() => setPractice(null)}
+          onBack={() => {
+            focusTry('try');
+            setPractice(null);
+          }}
         />
       ) : (
         <div>

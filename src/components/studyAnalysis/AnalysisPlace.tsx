@@ -148,6 +148,7 @@ export function AnalysisPlace({
   const [mode, setMode] = useState<Mode>('compare');
   const [codeFilter, setCodeFilter] = useState<string | null>(null);
   const [interviewFilter, setInterviewFilter] = useState<string | null>(null);
+  const [showAllUnfiltered, setShowAllUnfiltered] = useState(false);
   const [lens, setLens] = useState<ModelChoice | null>(null);
   // Passages decided on in this view stay in it, so a suggestion removed from another reading keeps its note and its Restore.
   const [decidedHere, setDecidedHere] = useState<ReadonlySet<string>>(() => new Set());
@@ -530,6 +531,8 @@ export function AnalysisPlace({
                   canWrite={canWrite}
                   codeFilter={codeFilter}
                   interviewFilter={interviewFilter}
+                  showAllUnfiltered={showAllUnfiltered}
+                  onShowAllUnfiltered={() => setShowAllUnfiltered(true)}
                   onCodeFilterChange={setCodeFilter}
                   onInterviewFilterChange={setInterviewFilter}
                   port={port}

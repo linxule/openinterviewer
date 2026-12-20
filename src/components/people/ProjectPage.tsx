@@ -167,6 +167,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [renameDraft, setRenameDraft] = useState('');
   const [renaming, setRenaming] = useState(false);
+  const [movingStudy, setMovingStudy] = useState(false);
   const [rowBusy, setRowBusy] = useState(false);
   const [studyToMoveId, setStudyToMoveId] = useState('');
   const [moveDestinationId, setMoveDestinationId] = useState('');
@@ -667,24 +668,32 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
   };
 
   const handleMoveStudy = async (study: StudySummary, destinationId: string) => {
+    if (movingStudy) return;
     const destination = writableDestinations.find((candidate) => candidate.id === destinationId);
     if (!destination) return;
+    setMovingStudy(true);
     setPageError(null);
-    const reply = await port.moveStudy({ studyId: study.id, projectId: destination.id });
-    if (reply.status === 'signed-out') {
-      signedOut();
-      return;
+    try {
+      const reply = await port.moveStudy({ studyId: study.id, projectId: destination.id });
+      if (reply.status === 'signed-out') {
+        signedOut();
+        return;
+      }
+      if (reply.status !== 'moved') {
+        showError(mapCommonError(reply.status, S.errors.forbidden));
+        return;
+      }
+      setSettingsOpen(true);
+      focusNext('studies-outcome');
+      setStudiesOutcome(S.studies.moved(study.name, destination.name));
+      setState((prev) =>
+        prev.status === 'loaded'
+          ? { ...prev, studies: prev.studies.filter((candidate) => candidate.id !== study.id) }
+          : prev,
+      );
+    } finally {
+      setMovingStudy(false);
     }
-    if (reply.status !== 'moved') {
-      showError(mapCommonError(reply.status, S.errors.forbidden));
-      return;
-    }
-    focusNext('studies-outcome');
-    setStudiesOutcome(S.studies.moved(study.name, destination.name));
-    setState({
-      ...state,
-      studies: studies.filter((candidate) => candidate.id !== study.id),
-    });
   };
 
   const settingsSummary = [
@@ -995,6 +1004,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
                     <Field label="Study">
                       <select
                         value={selectedStudy.id}
+                        disabled={movingStudy}
                         onChange={(event) => setStudyToMoveId(event.target.value)}
                       >
                         {studies.map((candidate) => (
@@ -1009,6 +1019,7 @@ export function ProjectPage({ projectId, port, origin }: ProjectPageProps) {
                     <Field label={S.studies.moveDestination}>
                       <select
                         value={selectedDestination.id}
+                        disabled={movingStudy}
                         onChange={(event) => setMoveDestinationId(event.target.value)}
                       >
                         {writableDestinations.map((dest) => (

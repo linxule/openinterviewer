@@ -469,6 +469,7 @@ export function InstallationPage({ port }: InstallationPageProps) {
     }
 
     pendingCopyRef.current = null;
+    setCopyOpen(true);
     focusNext('copied-outcome');
     setCopiedStudy({
       studyId: pending.studyId,

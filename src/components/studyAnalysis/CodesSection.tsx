@@ -66,7 +66,7 @@ export function CodesSection({
 
   const submitCode = async (wantedLabel: string, wantedDef?: string, fromForm = false) => {
     const trimmed = wantedLabel.trim();
-    if (!trimmed) return;
+    if (!trimmed || busy) return;
     setBusy(true);
     setMessage(null);
     const trimmedDef = wantedDef?.trim();
@@ -76,6 +76,7 @@ export function CodesSection({
       ...(trimmedDef ? { definition: trimmedDef } : {}),
     });
     setBusy(false);
+    if (collapsible) setOpen(true);
     if (reply.status === 'added' || reply.status === 'exists') {
       onCodeAdded(reply.code, reply.people, reply.status === 'added');
       const words = reply.status === 'added' ? S.codes.added(reply.code.label) : S.codes.exists(reply.code.label);
@@ -119,7 +120,7 @@ export function CodesSection({
               onToggle: () => {
                 const next = !open;
                 setOpen(next);
-                if (!next) setAdding(false);
+                if (!next && !busy) setAdding(false);
               },
               summary: S.codes.summary(codebook.length, proposedRows.length),
             }
@@ -147,6 +148,7 @@ export function CodesSection({
               type="text"
               value={label}
               maxLength={200}
+              disabled={busy}
               onChange={(event) => setLabel(event.target.value)}
             />
           </Field>
@@ -155,6 +157,7 @@ export function CodesSection({
               type="text"
               value={definition}
               maxLength={2000}
+              disabled={busy}
               onChange={(event) => setDefinition(event.target.value)}
             />
           </Field>

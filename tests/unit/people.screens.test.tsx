@@ -397,4 +397,51 @@ describe('Projects & People screens (Slice 17)', () => {
       rendered.unmount();
     }
   });
+
+  it('guards moveStudy across folding Project settings and reopens to focus the outcome when it settles', async () => {
+    const { projectId, shellPorts, peoplePort } = createPeopleMemoryFixture('project', 'owner');
+    let releaseMove!: () => void;
+    let moveCalls = 0;
+    const baseMove = peoplePort.moveStudy.bind(peoplePort);
+    vi.spyOn(peoplePort, 'moveStudy').mockImplementation(async (input) => {
+      moveCalls += 1;
+      await new Promise<void>((resolve) => {
+        releaseMove = resolve;
+      });
+      return baseMove(input);
+    });
+
+    render(
+      <AccessSessionProvider teamDomain={DEV_TEAM_DOMAIN}>
+        <PortsProvider value={shellPorts}>
+          <PeoplePortProvider value={peoplePort}>
+            <ResearcherShell>
+              <ProjectPage projectId={projectId} port={peoplePort} origin={DEV_ORIGIN} />
+            </ResearcherShell>
+          </PeoplePortProvider>
+        </PortsProvider>
+      </AccessSessionProvider>,
+    );
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'Teachers and AI' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show Project settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move study' }));
+    const confirmButtons = screen.getAllByRole('button', { name: 'Move study' });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+    expect(moveCalls).toBe(1);
+
+    // Fold and reopen Project settings while the first move is still pending: a second attempt is ignored.
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Project settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show Project settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move study' }));
+    const secondConfirm = screen.getAllByRole('button', { name: 'Move study' });
+    fireEvent.click(secondConfirm[secondConfirm.length - 1]);
+    expect(moveCalls).toBe(1);
+
+    // Fold again before the pending move settles; settling reopens Project settings and focuses the outcome.
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Project settings' }));
+    releaseMove();
+    const outcome = await screen.findByText('Moved Classroom AI, spring to Doctoral supervision.');
+    expect(outcome).toHaveFocus();
+  });
 });

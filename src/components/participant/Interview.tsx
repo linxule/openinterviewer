@@ -80,6 +80,8 @@ function OpenInterview({ api, handle, open, conversation }: {
   const { page, turns, outgoing, interviewer } = open;
   const [mobilePane, setMobilePane] = useState<'stimulus' | 'interview'>('interview');
   const [voiceInserted, setVoiceInserted] = useState(false);
+  const outgoingWasVoice = useRef(false);
+  const outgoingVoiceMessageId = useRef<string | null>(null);
   const loadStimulusHtml = useCallback(
     (stimulusId: string) => (api.stimulus ? api.stimulus(handle, stimulusId) : Promise.resolve({ status: 'unreachable' })),
     [api, handle],
@@ -170,6 +172,19 @@ function OpenInterview({ api, handle, open, conversation }: {
     end.current?.scrollIntoView?.({ behavior: still ? 'auto' : 'smooth', block: 'end' });
   }, [turns.length, outgoing, interviewer]);
 
+  useEffect(() => {
+    if (outgoing) {
+      if (outgoingWasVoice.current) outgoingVoiceMessageId.current = outgoing.messageId;
+      return;
+    }
+    if (!outgoingWasVoice.current) return;
+    const sentId = outgoingVoiceMessageId.current;
+    outgoingWasVoice.current = false;
+    outgoingVoiceMessageId.current = null;
+    const stored = sentId !== null && turns.some((turn) => turn.messageId === sentId);
+    if (!stored && draft.trim() !== '') setVoiceInserted(true);
+  }, [draft, outgoing, turns]);
+
   const tooLong = draft.length > MAX_ANSWER_CHARS;
   const canSend = interviewer === 'idle' && !outgoing && !voiceBusy && !tooLong && draft.trim() !== '';
   const sending = interviewer === 'replying' || outgoing?.delivery === 'sending' || outgoing?.delivery === 'retrying';
@@ -177,6 +192,8 @@ function OpenInterview({ api, handle, open, conversation }: {
     if (!canSend) return;
     atEnd.current = true;
     speech.stop();
+    outgoingWasVoice.current = voiceInserted;
+    outgoingVoiceMessageId.current = null;
     setVoiceInserted(false);
     send();
   };

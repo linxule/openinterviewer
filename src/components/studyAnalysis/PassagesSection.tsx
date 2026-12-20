@@ -1,9 +1,10 @@
 'use client';
 
-import { forwardRef, useRef, useState } from 'react';
+import { forwardRef, useRef } from 'react';
 import { PassageNote } from '@/components/passages/PassageNote';
 import { codeLabel, type PassageDecision, type ShownPassage } from '@/components/passages/shown';
 import { Button, Citation, Empty, Field, Section, TextLink, Verbatim, useFocusNext } from '@/components/ui';
+import { cn } from '@/lib/cn';
 import type { Person } from '@/lib/people/types';
 import type { Code } from '@/lib/protocol/types';
 import type { Memo } from '@/lib/reading/types';
@@ -35,6 +36,8 @@ export interface PassagesSectionProps {
   canWrite: boolean;
   codeFilter: string | null;
   interviewFilter: string | null;
+  showAllUnfiltered: boolean;
+  onShowAllUnfiltered: () => void;
   onCodeFilterChange: (next: string | null) => void;
   onInterviewFilterChange: (next: string | null) => void;
   port: Pick<AnalysisPlacePort, 'setDecision' | 'addCode' | 'listMemos' | 'addMemo' | 'editMemo' | 'deleteMemo'>;
@@ -58,6 +61,8 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
     canWrite,
     codeFilter,
     interviewFilter,
+    showAllUnfiltered,
+    onShowAllUnfiltered,
     onCodeFilterChange,
     onInterviewFilterChange,
     port,
@@ -67,7 +72,6 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
   },
   headingFocusRef,
 ) {
-  const [showAllUnfiltered, setShowAllUnfiltered] = useState(false);
   const rowRefs = useRef<Map<number, HTMLLIElement>>(new Map());
   const focusNext = useFocusNext<number>((index) => rowRefs.current.get(index) ?? null);
 
@@ -92,7 +96,6 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
 
   const hasFilter = codeFilter !== null || interviewFilter !== null;
   const capped = !hasFilter && !showAllUnfiltered && filtered.length > UNFILTERED_PASSAGES_CAP;
-  const visible = capped ? filtered.slice(0, UNFILTERED_PASSAGES_CAP) : filtered;
 
   return (
     <Section
@@ -152,9 +155,10 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
       ) : (
         <>
           <ul>
-            {visible.map((item, index) => {
+            {filtered.map((item, index) => {
               const { passage } = item.shown;
               const span = passage.span;
+              const hidden = capped && index >= UNFILTERED_PASSAGES_CAP;
               const href = span
                 ? `${interviewsHref}/${item.interviewNumber}#turn-${span.turn}`
                 : `${interviewsHref}/${item.interviewNumber}`;
@@ -166,7 +170,11 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
                     else rowRefs.current.delete(index);
                   }}
                   tabIndex={-1}
-                  className="grid gap-4 py-5 outline-offset-4 md:grid-cols-[minmax(0,1fr)_20rem] md:gap-8"
+                  hidden={hidden}
+                  className={cn(
+                    'grid gap-4 py-5 md:grid-cols-[minmax(0,1fr)_20rem] md:gap-8',
+                    hidden && 'hidden',
+                  )}
                 >
                   <div className="min-w-0 space-y-2">
                     {span ? (
@@ -215,7 +223,7 @@ export const PassagesSection = forwardRef<HTMLHeadingElement, PassagesSectionPro
               <Button
                 variant="quiet"
                 onClick={() => {
-                  setShowAllUnfiltered(true);
+                  onShowAllUnfiltered();
                   focusNext(UNFILTERED_PASSAGES_CAP);
                 }}
               >

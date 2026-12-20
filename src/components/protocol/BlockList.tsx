@@ -77,7 +77,7 @@ export function BlockList<T>({
     const pending = pendingFocus.current;
     pendingFocus.current = null;
     if (pending) {
-      (find(pending.index, pending.target) ?? find(pending.index, 'row') ?? find(pending.index, 'open'))?.focus();
+      (find(pending.index, pending.target) ?? find(pending.index, 'row') ?? find(pending.index, 'open') ?? find(0, 'undo'))?.focus();
     } else if (active !== null && active !== previousActive.current) {
       const region = find(active, 'field');
       (region?.querySelector<HTMLElement>('input, textarea, select') ?? find(active, 'row'))?.focus();

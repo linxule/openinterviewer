@@ -657,6 +657,50 @@ describe('the interview page', () => {
     }
   });
 
+  it('restores the voice review prompt when a limited turn hands a voice-inserted draft back', async () => {
+    let recognizer!: SpeechRecognitionStub;
+    class SpeechRecognitionStub {
+      lang = '';
+      continuous = false;
+      interimResults = false;
+      onresult: ((event: unknown) => void) | null = null;
+      onerror: (() => void) | null = null;
+      onend: (() => void) | null = null;
+      onaudiostart: (() => void) | null = null;
+      onnomatch: (() => void) | null = null;
+      start() { recognizer = this; }
+      stop() {}
+      abort() {}
+    }
+    vi.stubGlobal('SpeechRecognition', SpeechRecognitionStub);
+    try {
+      await open(new ScriptedSession(sessionPage('en', 'browser'), conversation('en', 3), ['limited']));
+      const review = () => screen.queryByText('Check the text before sending.');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Start voice input' }));
+      await act(async () => {
+        recognizer.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: 'dictated answer' } }] });
+        recognizer.onend?.();
+      });
+      expect(box()).toHaveValue('dictated answer');
+      expect(review()).toBeInTheDocument();
+
+      // First send is rate-limited: handBack restores the draft and the voice review prompt returns.
+      fireEvent.click(send());
+      await tick();
+      expect(box()).toHaveValue('dictated answer');
+      expect(review()).toBeInTheDocument();
+
+      // Retrying succeeds and clears the review prompt.
+      fireEvent.click(send());
+      await tick();
+      expect(box()).toHaveValue('');
+      expect(review()).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('deletes on Leave and delete after asking, and shows neither thank-you text nor reference', async () => {
     const session = underway();
     await open(session);

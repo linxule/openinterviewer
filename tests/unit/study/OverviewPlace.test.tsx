@@ -182,6 +182,20 @@ describe('the Overview place', () => {
     expect(within(links()).getByRole('button', { name: 'Make a link' })).toHaveFocus();
   });
 
+  it('focuses the Name field rather than a stale Make trigger when dismissing LinkMade while the form is open', async () => {
+    await open('day1');
+    fireEvent.click(within(links()).getByRole('button', { name: 'Make a link' }));
+    fireEvent.change(within(links()).getByRole('textbox', { name: 'Name' }), { target: { value: 'Panel A' } });
+    fireEvent.click(within(links()).getByRole('button', { name: 'Make link' }));
+
+    const made = await within(links()).findByRole('group', { name: 'Link “Panel A” made' });
+    fireEvent.click(within(links()).getByRole('button', { name: 'Make a link' }));
+    const nameInput = within(links()).getByRole('textbox', { name: 'Name' });
+
+    fireEvent.click(within(made).getByRole('button', { name: 'Done' }));
+    expect(nameInput).toHaveFocus();
+  });
+
   it('names a link left unnamed by the day it was made', async () => {
     await open('day1');
     fireEvent.click(within(links()).getByRole('button', { name: 'Make a link' }));

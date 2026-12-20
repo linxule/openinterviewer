@@ -6,6 +6,7 @@
 import { useState, type ReactNode } from 'react'
 import {
   ActionBar,
+  AnswerChoice,
   Block,
   BlockList,
   Button,
@@ -17,6 +18,7 @@ import {
   ConfirmInPlace,
   Coordinate,
   Disclosure,
+  EditRow,
   Empty,
   ENDING_WORDS,
   Facts,
@@ -327,6 +329,12 @@ function Parts() {
             </Field>
             <ChoiceDemo />
             <ChoiceListDemo />
+            <div className="space-y-2">
+              <Label>AnswerChoice</Label>
+              <AnswerChoice onClick={noop}>
+                It was for marking essays, honestly. My colleague showed me on a Friday afternoon.
+              </AnswerChoice>
+            </div>
           </div>
         </Part>
 
@@ -435,26 +443,29 @@ function Parts() {
           </div>
         </Part>
 
-        <Part name="BlockList and Block" use="A paragraph with a handle. Controls open on the active row only.">
-          <BlockList label="Consent page (specimen)" status="Moved to position 2 of 3.">
-            <Block position={1} count={3} onOpen={noop}>
-              <Verbatim size="prose" className="text-ink-900">This study asks secondary teachers how they decide to use AI tools in their lessons.</Verbatim>
-            </Block>
-            <Block
-              position={2}
-              count={3}
-              open
-              onOpen={noop}
-              controls={<><Button variant="text">Move up</Button><Button variant="text">Move down</Button><Button variant="text">Remove</Button><Button variant="text" className="ml-auto">Done</Button></>}
-            >
-              <Field label="Block text" voice="words">
-                <textarea rows={2} defaultValue="You can stop at any time. If you stop partway, what you said is deleted." />
-              </Field>
-            </Block>
-            <Block position={3} count={3} onOpen={noop}>
-              <Gap>No French text for this block</Gap>
-            </Block>
-          </BlockList>
+        <Part name="BlockList, Block and EditRow" use="A paragraph with a handle, or a single editable row outside a numbered list. Controls open on the active row only.">
+          <div className="space-y-6">
+            <EditRowDemo />
+            <BlockList label="Consent page (specimen)" status="Moved to position 2 of 3.">
+              <Block position={1} count={3} onOpen={noop}>
+                <Verbatim size="prose" className="text-ink-900">This study asks secondary teachers how they decide to use AI tools in their lessons.</Verbatim>
+              </Block>
+              <Block
+                position={2}
+                count={3}
+                open
+                onOpen={noop}
+                controls={<><Button variant="text">Move up</Button><Button variant="text">Move down</Button><Button variant="text">Remove</Button><Button variant="text" className="ml-auto">Done</Button></>}
+              >
+                <Field label="Block text" voice="words">
+                  <textarea rows={2} defaultValue="You can stop at any time. If you stop partway, what you said is deleted." />
+                </Field>
+              </Block>
+              <Block position={3} count={3} onOpen={noop}>
+                <Gap>No French text for this block</Gap>
+              </Block>
+            </BlockList>
+          </div>
         </Part>
 
         <Part name="Section" use="A section of a place. Folded, it says what it holds in one line and opens in place.">
@@ -522,6 +533,30 @@ function Parts() {
       </div>
       </Page>
     </section>
+  )
+}
+
+function EditRowDemo() {
+  const [open, setOpen] = useState(false)
+  const [value, setValue] = useState('Research consent')
+  return (
+    <EditRow
+      label="Page label"
+      open={open}
+      onOpen={() => setOpen(true)}
+      controls={<Button variant="text" onClick={() => setOpen(false)}>Done</Button>}
+    >
+      {open ? (
+        <Field label="Page label">
+          <input value={value} onChange={(event) => setValue(event.target.value)} />
+        </Field>
+      ) : (
+        <>
+          <Label className="block">Page label</Label>
+          <span className="block font-sans text-body text-ink-900">{value}</span>
+        </>
+      )}
+    </EditRow>
   )
 }
 

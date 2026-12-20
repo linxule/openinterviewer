@@ -247,4 +247,18 @@ describe('the 6.0 Files place', () => {
 
     expect(createObjectUrl).not.toHaveBeenCalled();
   });
+
+  it('does not fold Consent pages or claim 1 saved version when listRevisions fails', async () => {
+    openFilesPlace('reader', {
+      port: {
+        listRevisions: async () => ({ status: 'unavailable' }),
+      },
+    });
+
+    await screen.findByText(S.load.unavailable);
+    const consentRegion = screen.getByRole('region', { name: S.consent.title });
+    expect(within(consentRegion).queryByText('1 saved version.')).toBeNull();
+    expect(within(consentRegion).queryByRole('button', { name: 'Show Consent pages' })).toBeNull();
+    expect(within(consentRegion).getByRole('button', { name: 'View Français, version 3' })).toBeInTheDocument();
+  });
 });

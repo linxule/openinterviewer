@@ -688,6 +688,85 @@ describe('6.0 Analysis place UI', () => {
     expect(document.activeElement).not.toBe(document.body);
   });
 
+  it('preserves saved and draft passage memos on overflow rows across 12-row cap toggles', async () => {
+    renderAnalysis('day60', 'editor', {
+      mutate: (dataset) => {
+        const int3 = dataset.interviews.find((entry) => entry.item.id === 'int-3')!;
+        for (let i = 1; i <= 12; i += 1) {
+          int3.passages.push({
+            id: `p-extra-${i}`,
+            interviewId: 'int-3',
+            source: 'person',
+            by: ANA.id,
+            span: { turn: 2, start: 0, end: 12 },
+            text: `Extra passage number ${i}`,
+            code: { codeId: 'code-origin' },
+          });
+        }
+      },
+    });
+
+    const passagesRegion = await screen.findByRole('region', { name: 'Passages across interviews' });
+    // Filter to 14 rows matching code-origin so rows 13 and 14 (overflow rows) are visible.
+    fireEvent.change(within(passagesRegion).getByLabelText('Code'), { target: { value: 'codeId:code-origin' } });
+    const filteredRows = within(passagesRegion).getAllByRole('listitem');
+    expect(filteredRows).toHaveLength(14);
+
+    // Save a memo on the 13th row and leave an unsaved draft open on the 14th row.
+    const row13 = filteredRows[12];
+    fireEvent.click(within(row13).getByRole('button', { name: 'Memo' }));
+    fireEvent.change(within(row13).getByLabelText('Memo'), { target: { value: 'Saved overflow memo' } });
+    fireEvent.click(within(row13).getByRole('button', { name: 'Save memo' }));
+    await within(row13).findByText('Saved overflow memo');
+
+    const row14 = filteredRows[13];
+    fireEvent.click(within(row14).getByRole('button', { name: 'Memo' }));
+    fireEvent.change(within(row14).getByLabelText('Memo'), { target: { value: 'Draft overflow memo' } });
+
+    // Clear the filter (re-applying the 12-row cap), then expand all 17 passages.
+    fireEvent.click(within(passagesRegion).getByRole('button', { name: 'Show all passages' }));
+    expect(within(passagesRegion).getAllByRole('listitem')).toHaveLength(12);
+    fireEvent.click(within(passagesRegion).getByRole('button', { name: 'Show all 17 passages' }));
+    expect(within(passagesRegion).getAllByRole('listitem')).toHaveLength(17);
+
+    // Both the saved memo and the open draft on overflow rows survived untouched.
+    expect(within(passagesRegion).getByText('Saved overflow memo')).toBeTruthy();
+    expect(within(passagesRegion).getByDisplayValue('Draft overflow memo')).toBeTruthy();
+  });
+
+  it('keeps the Add a code form locked while saving and reopens Codes to focus the outcome if folded mid-flight', async () => {
+    let releaseAdd!: () => void;
+    renderAnalysis('day60', 'editor', {
+      wrapPort: (base) => ({
+        ...base,
+        async addCode(input) {
+          await new Promise<void>((resolve) => {
+            releaseAdd = resolve;
+          });
+          return base.addCode(input);
+        },
+      }),
+    });
+
+    const codesRegion = await screen.findByRole('region', { name: 'Codes' });
+    fireEvent.click(within(codesRegion).getByRole('button', { name: 'Add a code' }));
+    const nameInput = within(codesRegion).getByLabelText('Code name');
+    const defInput = within(codesRegion).getByLabelText('Definition');
+    fireEvent.change(nameInput, { target: { value: 'Pending code' } });
+    fireEvent.click(within(codesRegion).getByRole('button', { name: 'Add code' }));
+
+    expect(nameInput).toBeDisabled();
+    expect(defInput).toBeDisabled();
+
+    // Folding Codes mid-flight hides the body, then settling reopens it and focuses the outcome.
+    fireEvent.click(within(codesRegion).getByRole('button', { name: 'Hide Codes' }));
+    expect(within(codesRegion).queryByLabelText('Code name')).toBeNull();
+
+    releaseAdd();
+    const outcome = await within(codesRegion).findByText('Added “Pending code” to the codebook.');
+    await waitFor(() => expect(document.activeElement).toBe(outcome));
+  });
+
   it('collapses comparison run options behind Get a new comparison when a saved comparison is open, and opens them by default when none exists', async () => {
     const { unmount } = renderAnalysis('day60', 'editor');
     const comparisons = await screen.findByRole('region', { name: 'Comparisons' });

@@ -218,4 +218,43 @@ describe('Installation owner page & Copy study (Slice 24)', () => {
     expect(calls[1].idempotencyKey).toBe(calls[0].idempotencyKey);
     expect(calls[1].name).toBe(calls[0].name);
   });
+
+  it('reopens Copy a study and focuses the copied outcome if folded while Copy study is in flight', async () => {
+    const created = createInstallationMemoryFixture('ready');
+    let releaseSave!: () => void;
+    const baseSave = created.installationPort.saveRevision.bind(created.installationPort);
+    vi.spyOn(created.installationPort, 'saveRevision').mockImplementation(async (input) => {
+      await new Promise<void>((resolve) => {
+        releaseSave = resolve;
+      });
+      return baseSave(input);
+    });
+
+    render(
+      <AccessSessionProvider teamDomain={DEV_INSTALLATION_TEAM_DOMAIN}>
+        <PortsProvider value={created.shellPorts}>
+          <InstallationPortProvider value={created.installationPort}>
+            <ResearcherShell>
+              <InstallationPage port={created.installationPort} />
+            </ResearcherShell>
+          </InstallationPortProvider>
+        </PortsProvider>
+      </AccessSessionProvider>,
+    );
+
+    const copySection = await screen.findByRole('region', { name: 'Copy a study' });
+    fireEvent.click(within(copySection).getByRole('button', { name: 'Show Copy a study' }));
+    fireEvent.change(within(copySection).getByLabelText('New study name'), {
+      target: { value: 'Folded copy' },
+    });
+    fireEvent.click(within(copySection).getByRole('button', { name: 'Copy study' }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    fireEvent.click(within(copySection).getByRole('button', { name: 'Hide Copy a study' }));
+    expect(within(copySection).queryByLabelText('New study name')).not.toBeInTheDocument();
+
+    releaseSave();
+    const outcome = await within(copySection).findByText(/Copied study as Folded copy/);
+    expect(outcome).toHaveFocus();
+  });
 });

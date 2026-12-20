@@ -580,7 +580,7 @@
     outline-offset: 2px;
   }
 
-  :is(h1, h2, p, div, span)[tabindex='-1']:focus {
+  :is(h1, h2, h3, h4, p, div, span, li, section)[tabindex='-1']:focus {
     outline: none;
   }
 

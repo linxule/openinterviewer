@@ -57,9 +57,9 @@ export function Choice<T extends string>({ legend, value, options, onChange, hid
  */
 export function Gap({ children, lang }: { children: ReactNode; lang?: string }) {
   return (
-    <p lang={lang} className="border-l-2 border-dashed border-ink-500 py-0.5 pl-3 font-sans text-meta font-medium text-ink-500">
+    <span lang={lang} className="block border-l-2 border-dashed border-ink-500 py-0.5 pl-3 font-sans text-meta font-medium text-ink-500">
       {children}
-    </p>
+    </span>
   )
 }
 
@@ -201,9 +201,9 @@ export interface AnswerChoiceProps extends ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 /**
- * A selectable prose answer (used in the scripted demo): set in serif against
- * a quiet paper fill with a left rule that thickens on hover without shifting
- * text, so it reads as a passage to pick rather than a text field.
+ * A selectable prose answer: set in serif against a quiet paper fill with a
+ * left rule that thickens on hover without shifting text, so it reads as a
+ * passage to pick rather than a text field.
  */
 export function AnswerChoice({ children, className, ...props }: AnswerChoiceProps) {
   return (

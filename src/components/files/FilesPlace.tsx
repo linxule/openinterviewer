@@ -521,11 +521,11 @@ export function FilesPlace({
           title={S.consent.title}
           intro={S.consent.intro}
           fold={
-            shownRevisions.length > 0
+            revisions !== null && revisions.length > 0
               ? {
                   open: consentOpen,
                   onToggle: () => setConsentOpen((was) => !was),
-                  summary: S.consent.summary(shownRevisions.length),
+                  summary: S.consent.summary(revisions.length),
                 }
               : undefined
           }
