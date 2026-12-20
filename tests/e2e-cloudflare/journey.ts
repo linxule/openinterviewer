@@ -91,6 +91,8 @@ export async function createStudy(
     projectId?: string;
     voice?: 'off' | 'device';
     codeLabel?: string;
+    interviewEffort?: string;
+    analysisEffort?: string;
     startWith?: 'import' | 'interview-protocol' | 'analysis-protocol';
   } = {},
 ): Promise<{ studyUrl: string; studyId: string; projectId: string }> {
@@ -100,23 +102,13 @@ export async function createStudy(
   await page.getByLabel('Study name', { exact: true }).fill(name);
   await page.getByLabel(/^Research question/).fill('How do people resume research after a break?');
 
-  if (options.startWith === 'import') {
-    await page
-      .locator('label.segment', { has: page.getByRole('radio', { name: 'Import transcripts', exact: true }) })
-      .click();
-    await expect(page.getByRole('radio', { name: 'Import transcripts', exact: true })).toBeChecked();
-  } else if (options.startWith === 'analysis-protocol') {
-    await page
-      .locator('label.segment', { has: page.getByRole('radio', { name: 'Design analysis protocol', exact: true }) })
-      .click();
-    await expect(page.getByRole('radio', { name: 'Design analysis protocol', exact: true })).toBeChecked();
-  }
-
-  const submitButton = page
-    .locator('main button[type="submit"]')
-    .or(page.getByRole('main').getByRole('button', { name: /^(Create|Start|Continue|Save)/ }))
-    .first();
-  await submitButton.click();
+  const destinationButtonName =
+    options.startWith === 'import'
+      ? 'Import transcripts'
+      : options.startWith === 'analysis-protocol'
+        ? 'Design analysis protocol'
+        : 'Design interview protocol';
+  await page.getByRole('button', { name: destinationButtonName, exact: true }).click();
 
   if (options.startWith === 'import') {
     await expect(page).toHaveURL(/\/studies\/[0-9a-f-]+\/interviews\?import=1$/);
@@ -127,25 +119,35 @@ export async function createStudy(
   }
   const studyId = new URL(page.url()).pathname.split('/')[2];
 
-  if (options.voice === 'device') {
+  if (options.interviewEffort || options.voice === 'device') {
     if (!new URL(page.url()).pathname.endsWith('/interview-protocol')) {
       await page.goto(`/studies/${studyId}/interview-protocol`);
     }
-    const voiceStage = await openStage(page, 'voice');
-    await voiceStage.getByRole('radio', { name: /Participant’s computer/ }).check();
-    const offerButton = voiceStage.getByRole('button', { name: 'Add this sentence to the consent page', exact: true });
-    if (await offerButton.isVisible()) await offerButton.click();
+    if (options.interviewEffort) {
+      await openStage(page, 'interviewer');
+      await page.locator('#interviewer-effort').selectOption(options.interviewEffort);
+    }
+    if (options.voice === 'device') {
+      const voiceStage = await openStage(page, 'voice');
+      await voiceStage.getByRole('radio', { name: /Participant’s computer/ }).check();
+      const offerButton = voiceStage.getByRole('button', { name: 'Add this sentence to the consent page', exact: true });
+      if (await offerButton.isVisible()) await offerButton.click();
+    }
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText(/Saved as version \d+\./)).toBeVisible();
   }
 
-  if (options.codeLabel) {
-    await page.goto(`/studies/${studyId}/analysis-protocol#codebook`);
-    const codebookStage = await openStage(page, 'codebook');
-    await codebookStage.getByRole('button', { name: /^(Add a code|Add code|\+ Add code)$/ }).first().click();
-    await codebookStage.getByLabel(/^(Code|Code name|Label|New code)$/).first().fill(options.codeLabel);
-    const doneBtn = codebookStage.getByRole('button', { name: 'Done', exact: true });
-    if (await doneBtn.isVisible()) await doneBtn.click();
+  if (options.codeLabel || options.analysisEffort) {
+    await page.goto(`/studies/${studyId}/analysis-protocol#${options.codeLabel ? 'codebook' : 'models'}`);
+    if (options.codeLabel) {
+      const codebookStage = await openStage(page, 'codebook');
+      await codebookStage.getByRole('button', { name: /^(Add a code|Add code|\+ Add code)$/ }).first().click();
+      await codebookStage.getByLabel(/^(Code|Code name|Code label|Label|New code)$/).first().fill(options.codeLabel);
+    }
+    if (options.analysisEffort) {
+      await openStage(page, 'models');
+      await page.locator('#analysis-shared-effort').selectOption(options.analysisEffort);
+    }
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText(/Saved as version \d+\./)).toBeVisible();
   }

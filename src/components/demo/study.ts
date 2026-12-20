@@ -1,6 +1,8 @@
+import type { AIProviderType } from '@/types';
 import { LANGUAGE_NATIVE_NAMES, LANGUAGE_TAGS } from '@/lib/i18n/languages';
 import type { ConsentPageView } from '@/lib/protocol/consentPage';
 import type { Ground } from '@/lib/protocol/ground';
+import type { ReasoningEffort } from '@/lib/providers/effort';
 
 export const LANGUAGES = ['en', 'es', 'zh'] as const;
 export type DemoLanguage = (typeof LANGUAGES)[number];
@@ -19,9 +21,10 @@ interface ConsentWords {
   acceptLabel: string;
 }
 
-interface ModelSetting {
+export interface DemoModelSetting {
+  provider: AIProviderType;
   name: string;
-  reasoning: 'low' | 'medium';
+  reasoning: ReasoningEffort;
 }
 
 export interface DemoProtocol {
@@ -35,7 +38,7 @@ export interface DemoProtocol {
   thankYou: Record<DemoLanguage, string>;
   readingFocus: string;
   codebook: readonly string[];
-  models: { interview: ModelSetting; readingAndComparison: ModelSetting };
+  models: { interview: DemoModelSetting; readingAndComparison: DemoModelSetting };
   voice: 'Off';
 }
 
@@ -45,10 +48,11 @@ export function consentView(protocol: DemoProtocol, language: DemoLanguage): Con
   return { language, label: CONSENT_LABELS[language], name: protocol.name, blocks: [...clauses], acceptLabel };
 }
 
+const PROVIDER: AIProviderType = 'gemini';
 const MODEL = 'gemini-4-hydrogen';
 
 /** Both scripted studies name the same model; nothing calls it. */
 export const DEMO_MODELS: DemoProtocol['models'] = {
-  interview: { name: MODEL, reasoning: 'low' },
-  readingAndComparison: { name: MODEL, reasoning: 'medium' },
+  interview: { provider: PROVIDER, name: MODEL, reasoning: 'low' },
+  readingAndComparison: { provider: PROVIDER, name: MODEL, reasoning: 'medium' },
 };

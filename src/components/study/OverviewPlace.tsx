@@ -6,12 +6,14 @@ import {
   CONTROL,
   Changes,
   ConfirmInPlace,
+  Coordinate,
   ENDING_WORDS,
   Facts,
   Field,
   GROUND_WORDS,
   Ground,
   GroundChoice,
+  InlineLink,
   Label,
   Notice,
   Outcome,
@@ -38,6 +40,11 @@ import {
 } from '@/lib/protocol/slices';
 import { UNFINISHED_RETENTION, type StudyRevision } from '@/lib/protocol/types';
 import { PROTOCOL_LIMITS } from '@/lib/protocol/validate';
+import {
+  ANALYSIS_EFFORT,
+  INTERVIEW_DEFAULT_EFFORT,
+  REASONING_EFFORT_LABELS,
+} from '@/lib/providers/effort';
 import type { Collecting } from '@/lib/storage/methods';
 import { ParticipantLinks } from './ParticipantLinks';
 import {
@@ -136,6 +143,19 @@ function normalizeSubmittedFraming(draft: StudyFraming): StudyFraming {
     description: draft.description.trim(),
     topicAreas: draft.topicAreas.map((topic) => topic.trim()).filter((topic) => topic.length > 0),
   };
+}
+
+function sameDisplayedFraming(studyId: string, a: StudyFraming, b: StudyFraming): boolean {
+  const normA = normalizeSubmittedFraming(a);
+  const normB = normalizeSubmittedFraming(b);
+  return (
+    normA.name === normB.name
+    && studyGround(studyId, normA.ground) === studyGround(studyId, normB.ground)
+    && normA.researchQuestion === normB.researchQuestion
+    && normA.description === normB.description
+    && normA.topicAreas.length === normB.topicAreas.length
+    && normA.topicAreas.every((topic, idx) => topic === normB.topicAreas[idx])
+  );
 }
 
 function framingDifferences(
@@ -240,8 +260,10 @@ function Shown({
   const savedFraming = extractStudyFraming(activeCurrent.protocol);
 
   const [framingOpen, setFramingOpen] = useState(false);
+  const [hasFramingEdit, setHasFramingEdit] = useState(false);
   const [baseFraming, setBaseFraming] = useState<StudyFraming>(() => savedFraming);
   const [draftFraming, setDraftFraming] = useState<StudyFraming>(() => savedFraming);
+  const framingDirty = hasFramingEdit && !sameDisplayedFraming(studyId, draftFraming, savedFraming);
   const [framingNameError, setFramingNameError] = useState<string | null>(null);
   const [savingFraming, setSavingFraming] = useState(false);
   const savingFramingRef = useRef(false);
@@ -322,16 +344,30 @@ function Shown({
   const openFraming = () => {
     const currentSlice = extractStudyFraming(activeCurrent.protocol);
     framingEditSeqRef.current += 1;
-    setBaseFraming(currentSlice);
-    setDraftFraming(currentSlice);
+    if (!framingDirty) {
+      setBaseFraming(currentSlice);
+      setDraftFraming(currentSlice);
+      setHasFramingEdit(false);
+    }
     setFramingNameError(null);
     setFramingOutcome(null);
     setStaleConflict(null);
     setFramingOpen(true);
   };
 
+  const settleFraming = () => {
+    if (savingFramingRef.current) return;
+    setFramingNameError(null);
+    setStaleConflict(null);
+    setFramingOpen(false);
+  };
+
   const cancelFraming = () => {
     if (savingFramingRef.current) return;
+    const currentSlice = extractStudyFraming(activeCurrent.protocol);
+    setHasFramingEdit(false);
+    setBaseFraming(currentSlice);
+    setDraftFraming(currentSlice);
     setFramingNameError(null);
     setFramingOutcome(null);
     setStaleConflict(null);
@@ -341,6 +377,7 @@ function Shown({
 
   const updateFramingDraft = (updater: (prev: StudyFraming) => StudyFraming) => {
     framingEditSeqRef.current += 1;
+    setHasFramingEdit(true);
     setDraftFraming((prev) => updater(prev));
     setFramingNameError(null);
     setFramingOutcome(null);
@@ -407,6 +444,7 @@ function Shown({
       setBaseFraming(nextBaseSlice);
       setStaleConflict(null);
       if (untouchedDuringSave) {
+        setHasFramingEdit(false);
         setDraftFraming(updatedSlice);
         setFramingOpen(false);
         setFramingOutcome({ words: S.framing.saved, failed: false });
@@ -445,6 +483,7 @@ function Shown({
     framingEditSeqRef.current += 1;
     framingAttemptRef.current = null;
     setConfirmedRevision({ current: staleConflict.current, people: staleConflict.people, since: found });
+    setHasFramingEdit(false);
     setBaseFraming(latestSlice);
     setDraftFraming(latestSlice);
     setStaleConflict(null);
@@ -481,9 +520,10 @@ function Shown({
   ) : undefined;
 
   const shownStudyName = activeCurrent.protocol.name;
-  const shownGround = framingOpen
-    ? studyGround(studyId, draftFraming.ground)
-    : studyGround(studyId, activeCurrent.protocol.ground);
+  const shownGround =
+    framingOpen || framingDirty
+      ? studyGround(studyId, draftFraming.ground)
+      : studyGround(studyId, activeCurrent.protocol.ground);
 
   if (!data) {
     return (
@@ -504,6 +544,7 @@ function Shown({
   const counts = { complete: 0, unfinished: 0, imported: 0, unknown: 0 };
   let readyReadings = 0;
   let runningReadings = 0;
+  let failedReadings = 0;
   let unreadReadings = 0;
   let hasReadingStatus = false;
 
@@ -517,6 +558,7 @@ function Shown({
       hasReadingStatus = true;
       if (interview.readingStatus === 'ready') readyReadings += 1;
       else if (interview.readingStatus === 'running') runningReadings += 1;
+      else if (interview.readingStatus === 'failed') failedReadings += 1;
       else unreadReadings += 1;
     }
   }
@@ -623,12 +665,67 @@ function Shown({
                 S.modules.interviews.readingsReady(readyReadings),
                 ...(runningReadings > 0 ? [S.modules.interviews.readingsRunning(runningReadings)] : []),
                 ...(unreadReadings > 0 ? [S.modules.interviews.readingsUnread(unreadReadings)] : []),
+                ...(failedReadings > 0 ? [S.modules.interviews.readingsFailed(failedReadings)] : []),
               ]
             : []),
         ];
 
-  const analysisFacts: string[] = [
-    S.modules.analysis.codes(codeCount),
+  const interviewModel = activeCurrent.protocol.models.interview;
+  const interviewEffort =
+    interviewModel.effort ?? activeCurrent.protocol.conversationReasoning ?? INTERVIEW_DEFAULT_EFFORT;
+  const interviewEffortLabel = REASONING_EFFORT_LABELS[interviewEffort];
+  const interviewerFactNode = (
+    <>
+      <Coordinate>{interviewModel.model}</Coordinate>
+      {' '}
+      ({S.modules.thinking(interviewEffortLabel)})
+    </>
+  );
+
+  const { reading: readingModel, crossCase: crossCaseModel, explore: exploreModel } = activeCurrent.protocol.models;
+  const readingEffort = readingModel.effort ?? ANALYSIS_EFFORT;
+  const crossCaseEffort = crossCaseModel.effort ?? ANALYSIS_EFFORT;
+  const exploreEffort = exploreModel.effort ?? ANALYSIS_EFFORT;
+  const sharedAnalysisModels =
+    readingModel.provider === crossCaseModel.provider
+    && readingModel.model === crossCaseModel.model
+    && readingEffort === crossCaseEffort
+    && readingModel.provider === exploreModel.provider
+    && readingModel.model === exploreModel.model
+    && readingEffort === exploreEffort;
+  const analysisModelNode = sharedAnalysisModels ? (
+    <>
+      <Coordinate>{readingModel.model}</Coordinate>
+      {' '}
+      ({S.modules.thinking(REASONING_EFFORT_LABELS[readingEffort])})
+    </>
+  ) : (
+    <>
+      {S.modules.analysis.readingJob}{' '}
+      <Coordinate>{readingModel.model}</Coordinate>{' '}
+      ({REASONING_EFFORT_LABELS[readingEffort]}), {S.modules.analysis.comparisonJob}{' '}
+      <Coordinate>{crossCaseModel.model}</Coordinate>{' '}
+      ({REASONING_EFFORT_LABELS[crossCaseEffort]}), {S.modules.analysis.exploreJob}{' '}
+      <Coordinate>{exploreModel.model}</Coordinate>{' '}
+      ({REASONING_EFFORT_LABELS[exploreEffort]})
+    </>
+  );
+
+  const analysisFacts: ReactNode[] = [
+    canEdit ? (
+      <InlineLink key="codes" href={`/studies/${studyId}/analysis-protocol#codebook`}>
+        {S.modules.analysis.codes(codeCount)}
+      </InlineLink>
+    ) : (
+      S.modules.analysis.codes(codeCount)
+    ),
+    canEdit ? (
+      <InlineLink key="analysis-models" href={`/studies/${studyId}/analysis-protocol#models`}>
+        {analysisModelNode}
+      </InlineLink>
+    ) : (
+      analysisModelNode
+    ),
     ...(crossCase !== null
       ? [
           S.modules.analysis.comparisons(crossCase.comparisons),
@@ -667,6 +764,8 @@ function Shown({
             intro={S.framing.intro}
             open={framingOpen}
             onOpen={openFraming}
+            onClose={settleFraming}
+            dirty={framingDirty}
             changeLabel={S.framing.edit}
             canEdit={canEdit}
             summary={framingSummary}
@@ -846,7 +945,13 @@ function Shown({
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
               <h2 className="text-heading text-ink-900">{S.modules.interviewProtocol.title}</h2>
-              <TextLink href={`/studies/${studyId}/interview-protocol`}>
+              <TextLink
+                href={
+                  canEdit && guideCount === 0
+                    ? `/studies/${studyId}/interview-protocol#guide`
+                    : `/studies/${studyId}/interview-protocol`
+                }
+              >
                 {canEdit
                   ? guideCount === 0
                     ? S.modules.interviewProtocol.write
@@ -858,8 +963,21 @@ function Shown({
               <Facts
                 className="text-body"
                 items={[
-                  S.modules.interviewProtocol.guide(guideCount),
+                  canEdit ? (
+                    <InlineLink key="guide" href={`/studies/${studyId}/interview-protocol#guide`}>
+                      {S.modules.interviewProtocol.guide(guideCount)}
+                    </InlineLink>
+                  ) : (
+                    S.modules.interviewProtocol.guide(guideCount)
+                  ),
                   liveConfigured ? S.modules.interviewProtocol.live : S.modules.interviewProtocol.documented,
+                  canEdit ? (
+                    <InlineLink key="interviewer" href={`/studies/${studyId}/interview-protocol#interviewer`}>
+                      {interviewerFactNode}
+                    </InlineLink>
+                  ) : (
+                    interviewerFactNode
+                  ),
                 ]}
               />
             </p>
@@ -868,8 +986,13 @@ function Shown({
           <div>
             <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
               <h2 className="text-heading text-ink-900">{S.modules.interviews.title}</h2>
-              {totalInterviews === 0 && canEdit ? (
-                <TextLink href={`/studies/${studyId}/interviews?import=1`}>{S.modules.interviews.import}</TextLink>
+              {canEdit ? (
+                <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+                  <TextLink href={`/studies/${studyId}/interviews?import=1`}>{S.modules.interviews.import}</TextLink>
+                  {totalInterviews > 0 ? (
+                    <TextLink href={`/studies/${studyId}/interviews`}>{S.modules.interviews.open}</TextLink>
+                  ) : null}
+                </div>
               ) : (
                 <TextLink href={`/studies/${studyId}/interviews`}>{S.modules.interviews.open}</TextLink>
               )}
@@ -883,7 +1006,13 @@ function Shown({
             <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
               <h2 className="text-heading text-ink-900">{S.modules.analysis.title}</h2>
               <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
-                <TextLink href={`/studies/${studyId}/analysis-protocol`}>
+                <TextLink
+                  href={
+                    canEdit && codeCount === 0
+                      ? `/studies/${studyId}/analysis-protocol#codebook`
+                      : `/studies/${studyId}/analysis-protocol`
+                  }
+                >
                   {canEdit
                     ? codeCount === 0
                       ? S.modules.analysis.setupProtocol

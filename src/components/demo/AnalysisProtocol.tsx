@@ -1,20 +1,33 @@
 import { useRef, useState } from 'react';
 import {
   Button,
-  Code,
+  CONTROL,
   Coordinate,
   Facts,
   Field,
+  ModelEffortField,
   Outcome,
   Stage,
   useFocusNext,
 } from '@/components/ui';
+import { cn } from '@/lib/cn';
+import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
+import {
+  buildEffortOptions,
+  buildModelGroupsWithCatalog,
+  coerceEffortForModel,
+  resolveSupportedEfforts,
+} from '@/lib/providers/catalogTypes';
+import { ANALYSIS_EFFORT, REASONING_EFFORT_LABELS } from '@/lib/providers/effort';
 import type { DemoProtocol } from './study';
 import type { DemoAnalysisStage, DemoSession } from './useDemo';
 
+// Component-memory-only: built statically from curated provider lists with zero network requests.
+const DEMO_MODEL_GROUPS = buildModelGroupsWithCatalog(null);
+
 export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
-  const { protocol, version } = demo.study;
-  const { analysisStage, codeDraft } = demo.workspace;
+  const { protocol, savedProtocol, version } = demo.study;
+  const { analysisStage } = demo.workspace;
   const [showSaved, setShowSaved] = useState(false);
 
   const focusHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -42,14 +55,32 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
   function save() {
     focusNext('saved');
     setShowSaved(true);
-    demo.saveVersion();
+    demo.saveVersion('analysis-protocol');
   }
 
   const { readingAndComparison } = protocol.models;
+  const savedAnalysisModel = savedProtocol.models.readingAndComparison;
+  const supportedEfforts = resolveSupportedEfforts(
+    null,
+    readingAndComparison.provider,
+    readingAndComparison.name,
+  );
+  const effortOptions = buildEffortOptions(supportedEfforts);
+
+  const nonEmptyCodes = protocol.codebook.map((code) => code.trim()).filter((code) => code.length > 0);
   const codebookPreview =
-    protocol.codebook.length === 0
+    nonEmptyCodes.length === 0
       ? 'No codes yet.'
-      : `${protocol.codebook.length} ${protocol.codebook.length === 1 ? 'code' : 'codes'} · ${protocol.codebook.slice(0, 3).join(', ')}${protocol.codebook.length > 3 ? '…' : ''}`;
+      : `${nonEmptyCodes.length} ${nonEmptyCodes.length === 1 ? 'code' : 'codes'} · ${nonEmptyCodes.slice(0, 3).join(', ')}${nonEmptyCodes.length > 3 ? '…' : ''}`;
+
+  const focusDirty = protocol.readingFocus !== savedProtocol.readingFocus;
+  const codebookDirty =
+    protocol.codebook.length !== savedProtocol.codebook.length
+    || protocol.codebook.some((code, index) => code !== savedProtocol.codebook[index]);
+  const modelsDirty =
+    readingAndComparison.provider !== savedAnalysisModel.provider
+    || readingAndComparison.name !== savedAnalysisModel.name
+    || readingAndComparison.reasoning !== savedAnalysisModel.reasoning;
 
   return (
     <div className="font-sans">
@@ -63,6 +94,7 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
         title="Reading focus and language"
         intro="What each model reading pays attention to in participant turns, and the language of its summary."
         open={analysisStage === 'focus'}
+        dirty={focusDirty}
         onOpen={() => demo.changeWorkspace('analysisStage', 'focus')}
         onClose={() => demo.changeWorkspace('analysisStage', null)}
         onContinue={() => advanceTo('codebook')}
@@ -89,17 +121,16 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
         title="Codebook"
         intro="The codes a reading may give a passage. Participants see no change when it changes."
         open={analysisStage === 'codebook'}
+        dirty={codebookDirty}
         onOpen={() => demo.changeWorkspace('analysisStage', 'codebook')}
         onClose={() => demo.changeWorkspace('analysisStage', null)}
         onContinue={() => advanceTo('models')}
         headingRef={codebookHeadingRef}
         summary={codebookPreview}
       >
-        <Codebook
+        <DirectCodebook
           codes={protocol.codebook}
-          value={codeDraft}
-          onChange={(value) => demo.changeWorkspace('codeDraft', value)}
-          onAdd={(code) => change({ ...protocol, codebook: [...protocol.codebook, code] })}
+          onChange={(nextCodes) => change({ ...protocol, codebook: nextCodes })}
         />
       </Stage>
 
@@ -109,6 +140,7 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
         title="Analysis models"
         intro="The models used for single-interview readings, cross-interview comparisons, and transcript questions."
         open={analysisStage === 'models'}
+        dirty={modelsDirty}
         onOpen={() => demo.changeWorkspace('analysisStage', 'models')}
         onClose={() => demo.changeWorkspace('analysisStage', null)}
         headingRef={modelsHeadingRef}
@@ -117,40 +149,48 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
             items={[
               'All analysis tasks',
               <Coordinate key="model">{readingAndComparison.name}</Coordinate>,
-              `${readingAndComparison.reasoning} reasoning`,
+              `${REASONING_EFFORT_LABELS[readingAndComparison.reasoning]} thinking`,
             ]}
           />
         }
       >
-        <ul className="space-y-2">
-          <li>
-            <Facts
-              items={[
-                'Reading',
-                <Coordinate key="reading">{readingAndComparison.name}</Coordinate>,
-                `${readingAndComparison.reasoning} reasoning`,
-              ]}
-            />
-          </li>
-          <li>
-            <Facts
-              items={[
-                'Comparison',
-                <Coordinate key="comparison">{readingAndComparison.name}</Coordinate>,
-                `${readingAndComparison.reasoning} reasoning`,
-              ]}
-            />
-          </li>
-          <li>
-            <Facts
-              items={[
-                'Ask transcripts',
-                <Coordinate key="explore">{readingAndComparison.name}</Coordinate>,
-                `${readingAndComparison.reasoning} reasoning`,
-              ]}
-            />
-          </li>
-        </ul>
+        <div className="max-w-measure">
+          <ModelEffortField
+            idPrefix="demo-analysis-shared"
+            modelLabel="Model"
+            effortLabel="Thinking"
+            provider={readingAndComparison.provider}
+            model={readingAndComparison.name}
+            effort={readingAndComparison.reasoning}
+            groups={DEMO_MODEL_GROUPS}
+            efforts={effortOptions}
+            defaultModelForProvider={(provider) => DEFAULT_MODEL_BY_PROVIDER[provider]}
+            onModelChange={({ provider, model }) => {
+              const nextSupported = resolveSupportedEfforts(null, provider, model);
+              const nextEffort = coerceEffortForModel(
+                readingAndComparison.reasoning,
+                nextSupported,
+                ANALYSIS_EFFORT,
+              );
+              change({
+                ...protocol,
+                models: {
+                  ...protocol.models,
+                  readingAndComparison: { provider, name: model, reasoning: nextEffort },
+                },
+              });
+            }}
+            onEffortChange={(effort) =>
+              change({
+                ...protocol,
+                models: {
+                  ...protocol.models,
+                  readingAndComparison: { ...readingAndComparison, reasoning: effort },
+                },
+              })
+            }
+          />
+        </div>
       </Stage>
 
       <div className="mt-10 flex flex-wrap items-baseline gap-x-5 gap-y-2">
@@ -167,62 +207,136 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
   );
 }
 
-function Codebook({
+function DirectCodebook({
   codes,
-  value,
   onChange,
-  onAdd,
 }: {
   codes: readonly string[];
-  value: string;
-  onChange: (value: string) => void;
-  onAdd: (code: string) => void;
+  onChange: (nextCodes: readonly string[]) => void;
 }) {
-  const [outcome, setOutcome] = useState('');
-  const outcomeRef = useRef<HTMLParagraphElement>(null);
-  const focusOutcome = useFocusNext(() => outcomeRef.current);
-  const code = value.trim();
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+
+  const focusNext = useFocusNext<number | 'add'>((target) => {
+    if (target === 'add') return addButtonRef.current;
+    return inputRefs.current[target] ?? null;
+  });
+
+  const appendCode = (afterIndex?: number) => {
+    const insertAt = afterIndex === undefined ? codes.length : afterIndex + 1;
+    const next = [...codes.slice(0, insertAt), '', ...codes.slice(insertAt)];
+    onChange(next);
+    setActiveIndex(insertAt);
+    focusNext(insertAt);
+  };
+
+  const removeCode = (index: number) => {
+    const next = codes.filter((_, idx) => idx !== index);
+    onChange(next);
+    if (next.length > 0) {
+      const nextFocus = Math.min(index, next.length - 1);
+      setActiveIndex(nextFocus);
+      focusNext(nextFocus);
+    } else {
+      setActiveIndex(null);
+      focusNext('add');
+    }
+  };
+
+  const moveCode = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= codes.length) return;
+    const next = [...codes];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    onChange(next);
+    setActiveIndex(target);
+    focusNext(target);
+  };
 
   return (
-    <div className="space-y-4">
-      <ul className="space-y-2">
-        {codes.map((label) => (
-          <li key={label}>
-            <Code label={label} />
-          </li>
-        ))}
-      </ul>
-      <form
-        className="max-w-measure space-y-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!code) return;
-          focusOutcome(null);
-          if (codes.some((known) => known.toLowerCase() === code.toLowerCase())) {
-            setOutcome('That code is already in the codebook.');
-            return;
-          }
-          onAdd(code);
-          onChange('');
-          setOutcome(`Added “${code}” to the codebook.`);
-        }}
-      >
-        <Field label="New code">
-          <input
-            value={value}
-            onChange={(event) => {
-              onChange(event.target.value);
-              setOutcome('');
-            }}
-          />
-        </Field>
-        <div className="flex flex-wrap items-baseline gap-x-5">
-          <Button type="submit" variant="quiet" disabled={!code}>
-            Add code
-          </Button>
-          {outcome ? <Outcome ref={outcomeRef}>{outcome}</Outcome> : null}
-        </div>
-      </form>
+    <div className="max-w-measure space-y-4">
+      {codes.length > 0 ? (
+        <ol aria-label="Codes" className="space-y-3">
+          {codes.map((label, index) => {
+            const isActive = activeIndex === index;
+            return (
+              <li
+                key={index}
+                onFocusCapture={() => setActiveIndex(index)}
+                className="group space-y-1.5"
+              >
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    ref={(node) => {
+                      inputRefs.current[index] = node;
+                    }}
+                    type="text"
+                    aria-label={`Code ${index + 1}`}
+                    value={label}
+                    placeholder="Code name"
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === 'Enter'
+                        && !event.shiftKey
+                        && !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault();
+                        appendCode(index);
+                      }
+                    }}
+                    onChange={(event) =>
+                      onChange(codes.map((entry, idx) => (idx === index ? event.target.value : entry)))
+                    }
+                    className={cn(CONTROL, 'min-h-11 min-w-0 flex-1 font-sans text-body font-semibold md:min-h-9')}
+                  />
+                  <div
+                    className={cn(
+                      'flex flex-wrap items-baseline gap-x-3',
+                      !isActive && '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity',
+                    )}
+                  >
+                    {index > 0 ? (
+                      <Button
+                        type="button"
+                        variant="text"
+                        aria-label={`Move ${label.trim() || `code ${index + 1}`} up`}
+                        onClick={() => moveCode(index, -1)}
+                      >
+                        Move up
+                      </Button>
+                    ) : null}
+                    {index < codes.length - 1 ? (
+                      <Button
+                        type="button"
+                        variant="text"
+                        aria-label={`Move ${label.trim() || `code ${index + 1}`} down`}
+                        onClick={() => moveCode(index, 1)}
+                      >
+                        Move down
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="text"
+                      aria-label={`Remove ${label.trim() || `code ${index + 1}`}`}
+                      onClick={() => removeCode(index)}
+                    >
+                      Remove
+                    </Button>
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+      <div>
+        <Button ref={addButtonRef} type="button" variant="quiet" onClick={() => appendCode()}>
+          + Add code
+        </Button>
+      </div>
     </div>
   );
 }

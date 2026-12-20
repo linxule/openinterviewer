@@ -87,6 +87,7 @@ function operationOf(body, raw) {
 }
 
 const OPENAI_CHAT_COMPLETIONS_GATEWAY_URL = OPENAI_GATEWAY_URL.replace(/\/responses$/, '/chat/completions');
+const OPENAI_MODELS_GATEWAY_URL = OPENAI_GATEWAY_URL.replace(/\/responses$/, '/models');
 // Four consecutive 417-byte MPEG-1 Layer III (128 kbps, 44.1 kHz) frames so FFmpegDemuxer in Chromium decodes cleanly.
 const SILENT_MP3_FRAME = [0xff, 0xfb, 0x90, 0x64, ...Array(413).fill(0)];
 const SILENT_MP3_BASE64 = Buffer.from([
@@ -200,6 +201,16 @@ globalThis.fetch = async (input, init) => {
   if (harnessOrigin && url.origin === harnessOrigin) return realFetch(request);
   const endpoint = `${url.origin}${url.pathname}`;
   if (request.method === 'GET' && endpoint === ACCESS_CERTS_URL) return Response.json(accessIssuer.jwks);
+  if (request.method === 'GET' && endpoint === OPENAI_MODELS_GATEWAY_URL) {
+    return Response.json({
+      object: 'list',
+      data: [
+        { id: 'gpt-6.2-sol', object: 'model' },
+        { id: 'gpt-6-luna', object: 'model' },
+        { id: SERVED_MODEL, object: 'model' },
+      ],
+    });
+  }
   if (request.method === 'POST' && endpoint === OPENAI_GATEWAY_URL) return openAiResponse(request);
   if (request.method === 'POST' && endpoint === OPENAI_CHAT_COMPLETIONS_GATEWAY_URL) return openAiSpeechResponse(request);
   fixture.refused.push(`${request.method} ${endpoint}`);
@@ -262,6 +273,7 @@ function isResearcherPath(pathname) {
     || pathname === '/projects' || pathname.startsWith('/projects/')
     || pathname === '/installation' || pathname.startsWith('/installation/')
     || pathname === '/api/rpc'
+    || pathname.startsWith('/api/providers/')
     || pathname.startsWith('/api/studies/')
     || pathname.startsWith('/api/export/')
     || pathname.startsWith('/api/installation/');

@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Button,
-  Choice,
   Field,
   GroundChoice,
   Notice,
@@ -27,9 +26,16 @@ import { useTitle } from './title';
 
 export type NewStudyStartWith = 'interview-protocol' | 'import' | 'analysis-protocol';
 
+type WritableProject = ProjectView & { role: 'write' | 'owner' };
+
 type Opening =
   | { status: 'loading' }
-  | { status: 'project'; project: ProjectView & { role: 'write' | 'owner' }; initialGround: Ground }
+  | {
+      status: 'project';
+      project: WritableProject;
+      writableProjects: readonly WritableProject[];
+      initialGround: Ground;
+    }
   | Blocking;
 
 type CreateErrorKind = keyof typeof S.newStudyForm.errors;
@@ -44,12 +50,6 @@ export interface NewStudyProps {
   /** Called once the study is stored at version 1, with its id and the chosen starting destination path. */
   onSaved: (studyId: string, destinationPath: string) => void;
 }
-
-const START_OPTIONS: readonly { value: NewStudyStartWith; label: string }[] = [
-  { value: 'interview-protocol', label: S.newStudyForm.startOptions['interview-protocol'] },
-  { value: 'import', label: S.newStudyForm.startOptions.import },
-  { value: 'analysis-protocol', label: S.newStudyForm.startOptions['analysis-protocol'] },
-];
 
 const pendingName = (projectId: string) => `oi:new-study:${projectId}`;
 const pendingAttemptName = (projectId: string) => `oi:new-study-attempt:${projectId}`;
@@ -125,24 +125,27 @@ function forgetPending(projectId: string) {
   }
 }
 
+function isWritableProject(project: ProjectView): project is WritableProject {
+  return project.role === 'write' || project.role === 'owner';
+}
+
 /**
  * "New study": a calm single-sheet doorway that creates the study at version 1
  * (`collecting: 'paused'`) on the first unused project colour and opens
- * directly in the researcher's chosen starting place.
+ * directly in the researcher's chosen starting place in one click.
  */
 export function NewStudy({ projectId, onSaved }: NewStudyProps) {
   const { me, reload } = useMe();
   useTitle(placeTitle(S.newStudy, S.product));
   if (me.status === 'loading') return <Loading />;
   if (me.status !== 'person') return <Stopped heading={S.newStudy} why={blockingMe(me, reload, S.studyNotLoaded)} />;
-  return <InProject key={projectId} person={me.person} projectId={projectId} onSaved={onSaved} />;
+  return <InProject key={projectId ?? '__default__'} person={me.person} projectId={projectId} onSaved={onSaved} />;
 }
 
 function InProject({ person, projectId, onSaved }: NewStudyProps & { person: Person }) {
   const { shell, studies } = usePorts();
   const { signedOut } = useMe();
   const [opening, setOpening] = useState<Opening>({ status: 'loading' });
-  const [studyId] = useState(() => pendingStudyId(projectId));
 
   const load = useCallback(async () => {
     const listed = await shell.listProjects();
@@ -153,8 +156,12 @@ function InProject({ person, projectId, onSaved }: NewStudyProps & { person: Per
     };
     if (listed.status === 'held') return setOpening({ status: 'not-available', onRetry: retry });
     if (listed.status !== 'projects') return setOpening({ status: 'not-loaded', words: S.studyNotLoaded, onRetry: retry });
-    const project = listed.projects.find((candidate) => candidate.id === projectId);
-    if (!project || (project.role !== 'write' && project.role !== 'owner')) {
+    const writableProjects = listed.projects.filter(isWritableProject);
+    const project =
+      projectId === null
+        ? writableProjects[0]
+        : writableProjects.find((candidate) => candidate.id === projectId);
+    if (!project) {
       return setOpening({ status: 'not-open', words: S.noProjectHere(person.email) });
     }
     const siblings = await studies.listStudies({ projectId: project.id });
@@ -162,7 +169,8 @@ function InProject({ person, projectId, onSaved }: NewStudyProps & { person: Per
     const taken = siblings.status === 'studies' ? siblings.studies.map((study) => study.ground) : [];
     setOpening({
       status: 'project',
-      project: { ...project, role: project.role },
+      project,
+      writableProjects,
       initialGround: nextGround(taken),
     });
   }, [shell, studies, signedOut, projectId, person.email]);
@@ -176,8 +184,8 @@ function InProject({ person, projectId, onSaved }: NewStudyProps & { person: Per
 
   return (
     <NewStudyForm
-      project={opening.project}
-      studyId={studyId}
+      initialProject={opening.project}
+      writableProjects={opening.writableProjects}
       initialGround={opening.initialGround}
       onSaved={onSaved}
     />
@@ -185,28 +193,36 @@ function InProject({ person, projectId, onSaved }: NewStudyProps & { person: Per
 }
 
 function NewStudyForm({
-  project,
-  studyId,
+  initialProject,
+  writableProjects,
   initialGround,
   onSaved,
 }: {
-  project: ProjectView & { role: 'write' | 'owner' };
-  studyId: string;
+  initialProject: WritableProject;
+  writableProjects: readonly WritableProject[];
   initialGround: Ground;
   onSaved: (studyId: string, destinationPath: string) => void;
 }) {
   const { studies } = usePorts();
   const { signedOut } = useMe();
+  const [project, setProject] = useState<WritableProject>(initialProject);
+  const [studyIdByProject, setStudyIdByProject] = useState<Record<string, string>>(() => ({
+    [initialProject.id]: pendingStudyId(initialProject.id),
+  }));
   const [name, setName] = useState('');
   const [ground, setGround] = useState<Ground>(initialGround);
+  const [groundTouched, setGroundTouched] = useState(false);
   const [researchQuestion, setResearchQuestion] = useState('');
-  const [startWith, setStartWith] = useState<NewStudyStartWith>('interview-protocol');
+  const [activeTarget, setActiveTarget] = useState<NewStudyStartWith>('interview-protocol');
   const [nameError, setNameError] = useState<string | null>(null);
   const [failure, setFailure] = useState<FailureState | null>(null);
   const [saving, setSaving] = useState(false);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
-  const attemptRef = useRef<StoredAttempt | null>(readPendingAttempt(project.id));
+  const projectSwitchSeqRef = useRef(0);
+  const attemptByProjectRef = useRef<Record<string, StoredAttempt | null>>({
+    [initialProject.id]: readPendingAttempt(initialProject.id),
+  });
   const nameInputRef = useRef<HTMLInputElement>(null);
   const noticeRef = useRef<HTMLDivElement>(null);
   const focusNext = useFocusNext<'name' | 'notice'>((to) =>
@@ -220,43 +236,77 @@ function NewStudyForm({
     };
   }, []);
 
-  const finish = (destination: string) => {
-    forgetPending(project.id);
-    attemptRef.current = null;
-    onSaved(studyId, destination);
+  const currentStudyId = studyIdByProject[project.id] ?? pendingStudyId(project.id);
+
+  const handleProjectChange = async (nextProjectId: string) => {
+    if (busyRef.current) return;
+    const nextProject = writableProjects.find((candidate) => candidate.id === nextProjectId);
+    if (!nextProject || nextProject.id === project.id) return;
+    const switchSeq = ++projectSwitchSeqRef.current;
+    setProject(nextProject);
+    setStudyIdByProject((prev) =>
+      prev[nextProject.id] ? prev : { ...prev, [nextProject.id]: pendingStudyId(nextProject.id) },
+    );
+    if (!(nextProject.id in attemptByProjectRef.current)) {
+      attemptByProjectRef.current[nextProject.id] = readPendingAttempt(nextProject.id);
+    }
+    if (failure?.kind === 'error' && failure.status !== 'ambiguous') {
+      setFailure(null);
+    }
+    if (!groundTouched) {
+      const siblings = await studies.listStudies({ projectId: nextProject.id });
+      if (!mountedRef.current || switchSeq !== projectSwitchSeqRef.current) return;
+      if (siblings.status === 'signed-out') {
+        signedOut();
+        return;
+      }
+      if (siblings.status === 'studies') {
+        setGround(nextGround(siblings.studies.map((study) => study.ground)));
+      }
+    }
   };
 
-  const submitCreation = async () => {
+  const finish = (targetProjectId: string, createdStudyId: string, destination: string) => {
+    forgetPending(targetProjectId);
+    attemptByProjectRef.current[targetProjectId] = null;
+    onSaved(createdStudyId, destination);
+  };
+
+  const submitCreation = async (startWith: NewStudyStartWith) => {
     if (busyRef.current) return;
+    setActiveTarget(startWith);
     const trimmedName = name.trim();
     if (trimmedName.length === 0) {
       setNameError(S.newStudyForm.nameRequired);
       focusNext('name');
       return;
     }
+
+    const targetProject = project;
+    const targetStudyId = currentStudyId;
     const trimmedRQ = researchQuestion.trim();
     const requestBody = JSON.stringify({
-      projectId: project.id,
-      studyId,
+      projectId: targetProject.id,
+      studyId: targetStudyId,
       name: trimmedName,
       ground,
       researchQuestion: trimmedRQ,
       collecting: 'paused',
     });
 
-    let attempt = attemptRef.current;
+    let attempt = attemptByProjectRef.current[targetProject.id] ?? null;
     if (!attempt || attempt.body !== requestBody) {
       attempt = { key: crypto.randomUUID(), body: requestBody };
-      attemptRef.current = attempt;
-      writePendingAttempt(project.id, attempt);
+      attemptByProjectRef.current[targetProject.id] = attempt;
+      writePendingAttempt(targetProject.id, attempt);
     }
 
     busyRef.current = true;
     setSaving(true);
     setNameError(null);
     const reply = await studies.createStudy({
-      projectId: project.id,
-      studyId,
+      projectId: targetProject.id,
+      studyId: targetStudyId,
       name: trimmedName,
       ground,
       researchQuestion: trimmedRQ,
@@ -266,7 +316,7 @@ function NewStudyForm({
     busyRef.current = false;
     if (!mountedRef.current) {
       if (reply.status === 'created') {
-        forgetPending(project.id);
+        forgetPending(targetProject.id);
       }
       return;
     }
@@ -276,9 +326,9 @@ function NewStudyForm({
       signedOut();
       return;
     }
-    const destination = destinationForStart(studyId, startWith);
+    const destination = destinationForStart(targetStudyId, startWith);
     if (reply.status === 'created') {
-      finish(destination);
+      finish(targetProject.id, targetStudyId, destination);
       return;
     }
     if (reply.status === 'stale') {
@@ -286,9 +336,9 @@ function NewStudyForm({
       if (
         existing.name === trimmedName
         && existing.researchQuestion === trimmedRQ
-        && studyGround(studyId, existing.ground) === ground
+        && studyGround(targetStudyId, existing.ground) === ground
       ) {
-        finish(destination);
+        finish(targetProject.id, targetStudyId, destination);
         return;
       }
       setFailure({ kind: 'stale', current: reply.current });
@@ -296,8 +346,8 @@ function NewStudyForm({
       return;
     }
     if (reply.status === 'key-reused') {
-      attemptRef.current = null;
-      writePendingAttempt(project.id, null);
+      attemptByProjectRef.current[targetProject.id] = null;
+      writePendingAttempt(targetProject.id, null);
     }
     setFailure({ kind: 'error', status: reply.status });
     focusNext('notice');
@@ -305,7 +355,7 @@ function NewStudyForm({
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
-    void submitCreation();
+    void submitCreation('interview-protocol');
   };
 
   const f = S.newStudyForm;
@@ -329,7 +379,7 @@ function NewStudyForm({
                   <Button
                     type="button"
                     variant="primary"
-                    onClick={() => finish(destinationForStart(studyId, startWith))}
+                    onClick={() => finish(project.id, currentStudyId, destinationForStart(currentStudyId, activeTarget))}
                   >
                     {f.openExisting}
                   </Button>
@@ -342,7 +392,7 @@ function NewStudyForm({
                 tone={failure.status === 'held' ? 'neutral' : 'error'}
                 actions={
                   retryable ? (
-                    <Button type="button" onClick={() => void submitCreation()}>
+                    <Button type="button" onClick={() => void submitCreation(activeTarget)}>
                       {f.tryAgain}
                     </Button>
                   ) : undefined
@@ -376,11 +426,29 @@ function NewStudyForm({
           />
         </Field>
 
+        {writableProjects.length > 1 ? (
+          <Field label={f.project} htmlFor="new-study-project">
+            <select
+              value={project.id}
+              disabled={saving}
+              onChange={(event) => void handleProjectChange(event.target.value)}
+              className="min-h-11 w-full md:min-h-9"
+            >
+              {writableProjects.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
+
         <GroundChoice
           legend={f.color}
           value={ground}
           onChange={(next) => {
             setGround(next);
+            setGroundTouched(true);
             if (failure?.kind === 'error' && failure.status !== 'ambiguous') {
               setFailure(null);
             }
@@ -405,21 +473,32 @@ function NewStudyForm({
           />
         </Field>
 
-        <Choice
-          legend={f.startWith}
-          value={startWith}
-          options={START_OPTIONS}
-          onChange={setStartWith}
-        />
-
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-2">
           <Button
             type="submit"
             variant="primary"
-            disabled={name.trim().length === 0}
-            pending={saving && f.creating}
+            disabled={saving && activeTarget !== 'interview-protocol'}
+            pending={saving && activeTarget === 'interview-protocol' && f.creating}
           >
-            {f.submit}
+            {f.startOptions['interview-protocol']}
+          </Button>
+          <Button
+            type="button"
+            variant="quiet"
+            disabled={saving && activeTarget !== 'import'}
+            pending={saving && activeTarget === 'import' && f.creating}
+            onClick={() => void submitCreation('import')}
+          >
+            {f.startOptions.import}
+          </Button>
+          <Button
+            type="button"
+            variant="quiet"
+            disabled={saving && activeTarget !== 'analysis-protocol'}
+            pending={saving && activeTarget === 'analysis-protocol' && f.creating}
+            onClick={() => void submitCreation('analysis-protocol')}
+          >
+            {f.startOptions['analysis-protocol']}
           </Button>
           <Link href={`/projects/${project.id}`} className={QUIET_LINK}>
             {f.cancel}

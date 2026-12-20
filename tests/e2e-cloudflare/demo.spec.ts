@@ -125,16 +125,27 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   await expect(researcher.locator('[data-surface="sheet"]').first()).toHaveCSS('background-color', 'rgb(14, 14, 14)');
   await expect(preview).toHaveAttribute('data-theme', 'paper');
   await expect(preview).toHaveCSS('color-scheme', 'light');
-  await page.getByRole('button', { name: /block 1 of 3,\s*this study asks/i }).click();
   const clause = 'We are studying how people find a saved article again.';
-  await page.getByRole('textbox', { name: 'Consent clause 1' }).fill(clause);
+  const clauseInput = page.getByRole('textbox', { name: 'Consent clause 1' });
+  await clauseInput.fill(clause);
   await expect(preview).toContainText(clause);
+  await clauseInput.press('Escape');
+  await expect(page.locator('#demo-consent-editor')).toHaveAttribute('data-stage', 'settled');
+  await expect(page.locator('#demo-consent-editor').getByText('Changed', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Saved as version 2. Anyone opening the participant link now will see this version.')).toBeFocused();
+  await expect(page.locator('#demo-consent-editor').getByText('Changed', { exact: true })).toHaveCount(0);
 
   await place('Analysis protocol');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect(page.getByRole('heading', { level: 2, name: /Codebook/ })).toBeFocused();
+  await page.getByRole('button', { name: '+ Add code', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Code 7', exact: true }).fill('Reading cue');
+  await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 2, name: /Analysis models/ })).toBeFocused();
+  await page.locator('#demo-analysis-shared-effort').selectOption('high');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('#demo-analysis-models')).toHaveAttribute('data-stage', 'settled');
 
   await place('Interviews');
   await page.getByRole('searchbox', { name: 'Search interviews' }).fill('4f8a2c91');
@@ -157,6 +168,8 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   await expect(page.getByLabel('analysis-protocol.md preview')).toContainText(
     '# Reading lists people actually return to — analysis protocol',
   );
+  await expect(page.getByLabel('analysis-protocol.md preview')).toContainText('**Reading cue**');
+  await expect(page.getByLabel('analysis-protocol.md preview')).toContainText('(high reasoning)');
   await page.getByText('passages.csv', { exact: true }).click();
   await expect(page.getByLabel('passages.csv preview')).toContainText('Intent at save time');
   await page.getByText('consent-en.md', { exact: true }).click();

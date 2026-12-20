@@ -24,8 +24,8 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
-describe('NewStudy 20-second doorway', () => {
-  it('renders a calm single-sheet doorway, defaults to paused collection and Design interview protocol, and creates version 1', async () => {
+describe('NewStudy 1-click doorway', () => {
+  it('renders a 1-click doorway without Start-with radios, focuses Study name synchronously if submitted empty, and creates version 1 via Design interview protocol (including default Enter submit)', async () => {
     const ports = fixturePorts('empty', 'owner');
     const createStudy = vi.fn(ports.studies.createStudy);
     const onSaved = vi.fn();
@@ -40,25 +40,31 @@ describe('NewStudy 20-second doorway', () => {
     expect(screen.getByRole('link', { name: 'Teachers and AI' })).toHaveAttribute('href', '/projects/teachers-and-ai');
     expect(screen.getByRole('link', { name: 'Cancel' })).toHaveAttribute('href', '/projects/teachers-and-ai');
     expect(screen.queryByRole('navigation', { name: 'Study' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Project' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Design interview protocol' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create study' })).not.toBeInTheDocument();
 
     const nameInput = screen.getByRole('textbox', { name: 'Study name' });
     expect(nameInput).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Create study' })).toBeDisabled();
-
     expect(screen.getByRole('radio', { name: 'Vermilion' })).toBeChecked();
-    expect(screen.getByRole('radio', { name: 'Design interview protocol' })).toBeChecked();
+
+    // Clicking a destination button while Study name is empty focuses Study name synchronously and calls nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcripts' }));
+    expect(screen.getByText('Enter a name for this study.')).toBeInTheDocument();
+    await vi.waitFor(() => expect(nameInput).toHaveFocus());
+    expect(createStudy).not.toHaveBeenCalled();
 
     fireEvent.change(nameInput, { target: { value: '  Marking with AI  ' } });
+    expect(screen.queryByText('Enter a name for this study.')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: 'Cobalt' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Research question' }), {
       target: { value: '  How do teachers check automated feedback?  ' },
     });
 
-    const submit = screen.getByRole('button', { name: 'Create study' });
-    expect(submit).toBeEnabled();
     expect(window.sessionStorage.getItem('oi:new-study:teachers-and-ai')).toBeTruthy();
 
-    fireEvent.click(submit);
+    // Default form submit (Enter) invokes the primary Design interview protocol action.
+    fireEvent.submit(nameInput.closest('form')!);
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
 
     const [createdId, destinationPath] = onSaved.mock.calls[0] as [string, string];
@@ -86,24 +92,59 @@ describe('NewStudy 20-second doorway', () => {
   });
 
   it.each([
-    ['Import transcripts', (id: string) => `/studies/${id}/interviews?import=1`],
     ['Design interview protocol', (id: string) => `/studies/${id}/interview-protocol`],
+    ['Import transcripts', (id: string) => `/studies/${id}/interviews?import=1`],
     ['Design analysis protocol', (id: string) => `/studies/${id}/analysis-protocol`],
-  ] as const)('routes "%s" directly to its starting destination via NewStudyPage', async (choiceLabel, expectedPath) => {
+  ] as const)('routes "%s" in 1 click directly to its starting destination via NewStudyPage', async (actionLabel, expectedPath) => {
     const ports = fixturePorts('empty', 'editor');
     renderPage(<NewStudyPage />, ports);
     await landedOnNewStudy();
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Study name' }), {
-      target: { value: `Study for ${choiceLabel}` },
+      target: { value: `Study for ${actionLabel}` },
     });
-    fireEvent.click(screen.getByRole('radio', { name: choiceLabel }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create study' }));
+    fireEvent.click(screen.getByRole('button', { name: actionLabel }));
 
     await vi.waitFor(() => expect(navigation.replace).toHaveBeenCalledTimes(1));
     const listed = await ports.studies.listStudies({ projectId: 'teachers-and-ai' });
     if (listed.status !== 'studies') throw new Error(listed.status);
     expect(navigation.replace).toHaveBeenCalledWith(expectedPath(listed.studies[0].id));
+  });
+
+  it('offers a Project selector when multiple writable projects exist and creates the study in the chosen project', async () => {
+    const ports = fixturePorts('one', 'owner');
+    const secondProject = await ports.studies.createProject({ name: 'Clinical handoffs' });
+    if (secondProject.status !== 'created') throw new Error(secondProject.status);
+    const onSaved = vi.fn();
+
+    renderPage(<NewStudy projectId="teachers-and-ai" onSaved={onSaved} />, ports);
+    await landedOnNewStudy();
+
+    const projectSelect = screen.getByRole('combobox', { name: 'Project' });
+    expect(projectSelect).toHaveValue('teachers-and-ai');
+    fireEvent.change(projectSelect, { target: { value: secondProject.project.id } });
+
+    await vi.waitFor(() =>
+      expect(screen.getByRole('link', { name: 'Clinical handoffs' })).toHaveAttribute(
+        'href',
+        `/projects/${secondProject.project.id}`,
+      ),
+    );
+    // Clinical handoffs is empty so nextGround([]) picks Vermilion automatically.
+    await vi.waitFor(() => expect(screen.getByRole('radio', { name: 'Vermilion' })).toBeChecked());
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'Study name' }), {
+      target: { value: 'Night-shift handoffs' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Design analysis protocol' }));
+
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    const [createdId, destinationPath] = onSaved.mock.calls[0] as [string, string];
+    expect(destinationPath).toBe(`/studies/${createdId}/analysis-protocol`);
+    const secondStudies = await ports.studies.listStudies({ projectId: secondProject.project.id });
+    expect(
+      secondStudies.status === 'studies' && secondStudies.studies.map((s) => [s.id, s.name]),
+    ).toEqual([[createdId, 'Night-shift handoffs']]);
   });
 
   it('picks nextGround(taken) so a new study starts on a colour no sibling study uses yet', async () => {
@@ -121,7 +162,7 @@ describe('NewStudy 20-second doorway', () => {
     expect(checked.map((radio) => (radio as HTMLInputElement).value)).toEqual([nextGround(taken)]);
   });
 
-  it('preserves studyId and idempotencyKey across unavailable and ambiguous retries, and resets after key-reused', async () => {
+  it('preserves studyId, destination, and idempotencyKey across unavailable and ambiguous retries', async () => {
     const ports = fixturePorts('empty', 'owner');
     const calls: Array<Omit<MethodInput<'createStudy'>, 'actor' | 'now'>> = [];
     const createStudy = vi
@@ -149,8 +190,7 @@ describe('NewStudy 20-second doorway', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Study name' }), {
       target: { value: 'Resilient study' },
     });
-    fireEvent.click(screen.getByRole('radio', { name: 'Import transcripts' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Create study' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcripts' }));
 
     expect(await screen.findByText('That didn’t go through. Nothing was saved.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
@@ -191,10 +231,12 @@ describe('NewStudy 20-second doorway', () => {
     await landedOnNewStudy();
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Study name' }), { target: { value: 'Fresh key study' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create study' }));
-    expect(await screen.findByText('That save request expired. Press Create study to try again.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Design interview protocol' }));
+    expect(
+      await screen.findByText('That save request expired. Choose where to start below to try again.'),
+    ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create study' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Design interview protocol' }));
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     expect(keys).toHaveLength(2);
     expect(keys[1]).not.toBe(keys[0]);
@@ -232,7 +274,7 @@ describe('NewStudy 20-second doorway', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Study name' }), {
       target: { value: 'Cancelled mid-flight' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Create study' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Design interview protocol' }));
     expect(createStudy).toHaveBeenCalledTimes(1);
     const sent = createStudy.mock.calls[0][0];
 

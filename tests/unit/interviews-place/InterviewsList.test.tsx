@@ -199,11 +199,15 @@ describe('the Interviews list', () => {
       },
     };
 
-    // Readers see the reading facts but never see the batch request action (Law 6).
+    // Readers see the reading facts (including separate unread vs failed counts) but never see the batch request action (Law 6).
     const { unmount: unmountReader } = render(
       <InterviewsList frame={shellFor(study, 'reader', null).frame} port={port} href={HREF} />,
     );
     await screen.findByRole('list', { name: 'Interviews' });
+    expect(screen.getByText('4 interviews')).toBeInTheDocument();
+    expect(screen.getByText(/1 reading ready/)).toBeInTheDocument();
+    expect(screen.getByText(/2 unread/)).toBeInTheDocument();
+    expect(screen.getByText(/1 failed/)).toBeInTheDocument();
     const readerLinks = rows('Interviews');
     expect(readerLinks[0]).toHaveTextContent('No reading yet');
     expect(readerLinks[1]).toHaveTextContent('No reading yet');
@@ -212,7 +216,7 @@ describe('the Interviews list', () => {
     expect(screen.queryByRole('button', { name: /Get reading/ })).toBeNull();
     unmountReader();
 
-    // Editors see "Get readings for 2 unread interviews" and sequential pending progress.
+    // Editors see "Get readings for 2 unread interviews" (failed interview is never lumped into unread) and sequential pending progress.
     render(<InterviewsList frame={shellFor(study, 'editor', null).frame} port={port} href={HREF} />);
     const batchButton = await screen.findByRole('button', { name: 'Get readings for 2 unread interviews' });
     fireEvent.click(batchButton);
@@ -245,6 +249,8 @@ describe('the Interviews list', () => {
     // Retrying after rate limit reuses the exact idempotencyKey for that unread interview.
     expect(requested[2].idempotencyKey).toBe(savedSecondKey);
     expect(screen.queryByRole('button', { name: /Get reading/ })).toBeNull();
+    expect(screen.queryByText(/unread/)).toBeNull();
+    expect(screen.getByText(/1 failed/)).toBeInTheDocument();
     expect(rows('Interviews')[1]).toHaveTextContent('Reading running');
   });
 });

@@ -52,8 +52,9 @@ function CodeMatrix({ interviews, codebook }: {
   interviews: readonly DemoInterview[];
   codebook: readonly string[];
 }) {
+  const activeCodebook = codebook.map((code) => code.trim()).filter((code) => code.length > 0);
   const passages = interviews.map(keptPassages);
-  const codes = new Set([...codebook, ...passages.flatMap((items) => items.map((passage) => passage.code))]);
+  const codes = new Set([...activeCodebook, ...passages.flatMap((items) => items.map((passage) => passage.code))]);
 
   return (
     <div role="region" aria-label="Code counts by interview" tabIndex={0} className="overflow-x-auto">
@@ -70,7 +71,7 @@ function CodeMatrix({ interviews, codebook }: {
         <tbody>
           {Array.from(codes, (code) => (
             <tr key={code}>
-              <th scope="row" className="whitespace-nowrap py-3 pr-6 text-left"><Code label={code} proposed={!codebook.includes(code)} /></th>
+              <th scope="row" className="whitespace-nowrap py-3 pr-6 text-left"><Code label={code} proposed={!activeCodebook.includes(code)} /></th>
               {passages.map((items, index) => (
                 <td key={interviews[index].number} className="px-4 py-3 text-right tabular-nums text-ink-700">
                   {items.filter((passage) => passage.code === code).length}

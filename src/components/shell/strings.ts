@@ -25,16 +25,15 @@ export const S = {
   newStudyForm: {
     name: 'Study name',
     nameRequired: 'Enter a name for this study.',
+    project: 'Project',
     color: 'Color',
     researchQuestion: 'Research question',
     researchQuestionHint: 'Optional. Guides the interviewer and readings; you can refine it at any time.',
-    startWith: 'Start with',
     startOptions: {
       'interview-protocol': 'Design interview protocol',
       import: 'Import transcripts',
       'analysis-protocol': 'Design analysis protocol',
     },
-    submit: 'Create study',
     creating: 'Creating study…',
     cancel: 'Cancel',
     tryAgain: 'Try again',
@@ -47,7 +46,7 @@ export const S = {
       unavailable: 'That didn’t go through. Nothing was saved.',
       invalid: 'The installation did not accept this study as entered.',
       ambiguous: 'We couldn’t confirm whether the study was created. Try again to finish securely without creating a duplicate.',
-      'key-reused': 'That save request expired. Press Create study to try again.',
+      'key-reused': 'That save request expired. Choose where to start below to try again.',
     },
   },
 
