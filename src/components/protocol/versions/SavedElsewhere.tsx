@@ -30,7 +30,7 @@ export function SavedElsewhere({ current, by, self, draft, onUseSaved, onSaveMin
       <Notice
         actions={
           <>
-            <Button onClick={onUseSaved}>{S.stale.useSaved}</Button>
+            <Button disabled={saving} onClick={onUseSaved}>{S.stale.useSaved}</Button>
             <Button variant="primary" pending={saving && S.actions.saving} onClick={onSaveMine}>{S.stale.saveMine}</Button>
           </>
         }

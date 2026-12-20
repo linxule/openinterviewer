@@ -61,6 +61,7 @@ export function useDocumentState(languages: readonly InterviewLanguage[]): Docum
 export function ProtocolDocument({
   studyId,
   studyStored = true,
+  draftResetEpoch = 0,
   draft,
   change,
   canEdit,
@@ -72,6 +73,7 @@ export function ProtocolDocument({
 }: {
   studyId: string;
   studyStored?: boolean;
+  draftResetEpoch?: number;
   draft: Protocol;
   change: Change;
   canEdit: boolean;
@@ -147,6 +149,7 @@ export function ProtocolDocument({
       <StimulusSection
         studyId={studyId}
         studyStored={studyStored}
+        draftResetEpoch={draftResetEpoch}
         draft={draft}
         change={change}
         canEdit={canEdit}

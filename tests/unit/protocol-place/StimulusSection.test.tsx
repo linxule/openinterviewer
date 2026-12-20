@@ -693,4 +693,70 @@ describe('StimulusSection in the Protocol place', () => {
       stimulusId: fastStored.status === 'stored' ? fastStored.stimulusId : '',
     });
   });
+
+  it('invalidates an in-flight HTML upload when discarding changes or taking a saved version whose base is also HTML', async () => {
+    const baseProtocol = upgradedProtocol();
+    baseProtocol.stimulus = {
+      title: 'Base prototype',
+      task: 'Inspect base.',
+      source: { kind: 'html', stimulusId: 'stim-base', sha256: 'a'.repeat(64) },
+    };
+    const study = sharedStudy([upgradedRevision(baseProtocol)]);
+    const pending: Array<{
+      resolve: (reply: Awaited<ReturnType<UploadStudyStimulus>>) => void;
+    }> = [];
+    const uploadStimulus: UploadStudyStimulus = () =>
+      new Promise((resolve) => {
+        pending.push({ resolve });
+      });
+
+    render(
+      <ProtocolPlace
+        frame={{
+          studyId: STUDY_ID,
+          studyName: 'Classroom AI, spring',
+          project: { name: 'Teachers and AI', href: '/projects/p' },
+          place: 'protocol',
+          heading: 'Protocol',
+          role: 'owner',
+        }}
+        projectId={PROJECT_ID}
+        person={ANA}
+        start={study.start()}
+        port={study.portFor(ANA)}
+        versionHref={versionHref}
+        uploadStimulus={uploadStimulus}
+        readStimulus={study.readStimulus}
+        drafts={tabStorage()}
+      />,
+    );
+
+    unfoldStimulus();
+    // Make the draft dirty while staying in HTML mode, then start uploading a replacement file.
+    fireEvent.change(within(stimulusRegion()).getByRole('textbox', { name: 'Title' }), {
+      target: { value: 'Edited prototype' },
+    });
+    const nextHtml = '<!doctype html><html><body><p>Replacement</p></body></html>';
+    fireEvent.change(within(stimulusRegion()).getByLabelText('HTML file'), {
+      target: { files: [new File([nextHtml], 'replacement.html', { type: 'text/html' })] },
+    });
+    await waitFor(() => expect(pending).toHaveLength(1));
+
+    // Discard changes while the upload is in flight (both draft and base have mode === 'html').
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(within(stimulusRegion()).getByRole('textbox', { name: 'Title' })).toHaveValue('Base prototype');
+    expect(within(stimulusRegion()).getByLabelText('HTML file')).not.toBeDisabled();
+
+    // Settling the discarded upload MUST NOT re-dirty the draft, attach replacement.html, or flash an Outcome.
+    const stored = await study.uploadStimulus(STUDY_ID, nextHtml);
+    expect(stored.status).toBe('stored');
+    await act(async () => {
+      pending.shift()!.resolve(stored);
+    });
+
+    expect(within(stimulusRegion()).getByText(`SHA-256 ${'a'.repeat(12)}`)).toBeInTheDocument();
+    expect(within(stimulusRegion()).queryByText('Attached replacement.html.')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
 });

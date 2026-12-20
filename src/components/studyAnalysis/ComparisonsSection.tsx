@@ -159,6 +159,10 @@ export function ComparisonsSection({
     protocol: Protocol;
   } | null>(null);
 
+  const sectionHeadingRef = useRef<HTMLHeadingElement>(null);
+  const activeCheckRef = useRef<HTMLButtonElement>(null);
+  const failureRef = useRef<HTMLParagraphElement>(null);
+  const recoveryRef = useRef<HTMLParagraphElement>(null);
   const messageRef = useRef<HTMLParagraphElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const openComposerRef = useRef<HTMLButtonElement>(null);
@@ -167,7 +171,7 @@ export function ComparisonsSection({
   const createdRef = useRef<HTMLParagraphElement>(null);
   const patternOutcomeRefs = useRef<Map<string, HTMLParagraphElement>>(new Map());
 
-  type FocusTarget = 'message' | 'composer' | 'openComposer' | 'edit' | 'followup' | 'created' | { kind: 'pattern'; key: string };
+  type FocusTarget = 'message' | 'composer' | 'openComposer' | 'afterActiveCheck' | 'edit' | 'followup' | 'created' | { kind: 'pattern'; key: string };
   const focusNext = useFocusNext<FocusTarget>((target) => {
     if (typeof target === 'object') return patternOutcomeRefs.current.get(target.key);
     if (target === 'composer') {
@@ -175,6 +179,9 @@ export function ComparisonsSection({
       return el?.querySelector<HTMLElement>('input:checked') ?? el?.querySelector<HTMLElement>('input, select, button') ?? null;
     }
     if (target === 'openComposer') return openComposerRef.current;
+    if (target === 'afterActiveCheck') {
+      return activeCheckRef.current ?? failureRef.current ?? recoveryRef.current ?? sectionHeadingRef.current;
+    }
     if (target === 'edit') return editIdeaRef.current;
     if (target === 'followup') return followupNameRef.current;
     if (target === 'created') return createdRef.current;
@@ -234,7 +241,12 @@ export function ComparisonsSection({
     setRefreshBusy(true);
     try {
       const reloaded = await tryReload();
-      if (!reloaded) say(S.reply.unavailable, true);
+      if (reloaded) {
+        setMessage(null);
+        focusNext('afterActiveCheck');
+      } else {
+        say(S.reply.unavailable, true);
+      }
     } finally {
       setRefreshBusy(false);
     }
@@ -507,7 +519,7 @@ export function ComparisonsSection({
   );
 
   return (
-    <Section id="comparisons" title={S.comparisons.title} actions={openComposerAction}>
+    <Section id="comparisons" title={S.comparisons.title} headingRef={sectionHeadingRef} actions={openComposerAction}>
       {message ? (
         <Outcome ref={messageRef} failed={message.failed} className="max-w-measure">
           {message.words}
@@ -525,14 +537,14 @@ export function ComparisonsSection({
       {activeRun ? (
         <p className="max-w-measure font-sans text-body text-ink-900">
           {S.comparisons.queued}{' '}
-          <Button variant="text" pending={refreshBusy} onClick={() => void checkActiveStatus()}>
+          <Button ref={activeCheckRef} variant="text" pending={refreshBusy} onClick={() => void checkActiveStatus()}>
             {S.comparisons.checkStatus}
           </Button>
         </p>
       ) : shownFailureRun?.state === 'failed' ? (
-        <Outcome failed size="meta" className="max-w-measure">{S.comparisons.failed}</Outcome>
+        <Outcome ref={failureRef} failed size="meta" className="max-w-measure">{S.comparisons.failed}</Outcome>
       ) : shownFailureRun?.state === 'recovery-required' ? (
-        <p className="max-w-measure font-sans text-meta text-ink-700">{S.comparisons.recoveryRequired}</p>
+        <p ref={recoveryRef} tabIndex={-1} className="max-w-measure font-sans text-meta text-ink-700">{S.comparisons.recoveryRequired}</p>
       ) : null}
 
       {showComposer ? (
