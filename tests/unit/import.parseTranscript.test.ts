@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_ANSWER_CHARS } from '@/lib/conversation/types';
+import { hasLoneSurrogate } from '@/lib/stimulus/bridge';
 import {
   MAX_SOURCE_LABEL_CHARS,
   TRANSCRIPT_FILE_EXTENSIONS,
@@ -11,6 +12,7 @@ import {
   parseTranscriptSource,
   recognizedSpeakerRole,
   resolveSpeakerRoles,
+  truncateUtf16,
 } from '@/lib/import/parseTranscript';
 
 describe('parseTranscriptSource', () => {
@@ -1030,5 +1032,60 @@ describe('applySpeakerMapping', () => {
         { role: 'interviewer', speaker: 'Host', text: 'Untimed closing.', offsetMs: null },
       ],
     });
+  });
+
+  it('maps a speaker literally named "__proto__" as an own property without mutating prototypes', () => {
+    const explicit = Object.create(null) as Record<string, 'interviewer' | 'participant' | 'omit'>;
+    explicit['Interviewer'] = 'interviewer';
+    explicit['__proto__'] = 'participant';
+
+    const resolved = resolveSpeakerRoles(['Interviewer', '__proto__'], explicit, { fallbackPositional: false });
+    expect(resolved.ok).toBe(true);
+    if (!resolved.ok) return;
+    expect(Object.prototype.hasOwnProperty.call(resolved.mapping, '__proto__')).toBe(true);
+    expect(resolved.mapping['__proto__']).toBe('participant');
+    expect(Object.getPrototypeOf(resolved.mapping)).toBe(Object.prototype);
+
+    const positional = defaultSpeakerRoles(['__proto__']);
+    expect(Object.prototype.hasOwnProperty.call(positional, '__proto__')).toBe(true);
+    expect(positional['__proto__']).toBe('participant');
+
+    const merged = mergeImportedSegments(
+      [
+        { speaker: 'Interviewer', text: 'Question?', timestamp: null },
+        { speaker: '__proto__', text: 'Answer.', timestamp: null },
+      ],
+      resolved.mapping,
+    );
+    expect(merged).toMatchObject({
+      ok: true,
+      turns: [
+        { role: 'interviewer', speaker: 'Interviewer', text: 'Question?' },
+        { role: 'participant', speaker: '__proto__', text: 'Answer.' },
+      ],
+    });
+  });
+
+  it('truncates sourceLabel and speaker labels without splitting UTF-16 surrogate pairs', () => {
+    const emojiSourceLabel = 'a'.repeat(MAX_SOURCE_LABEL_CHARS - 1) + '🧪tail';
+    const emojiSpeaker = 's'.repeat(199) + '🧪tail';
+    const parsed = parseTranscriptSource(
+      JSON.stringify({
+        sourceLabel: emojiSourceLabel,
+        turns: [{ speaker: emojiSpeaker, text: 'Spoken words.' }],
+      }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.sourceLabel).toBe('a'.repeat(MAX_SOURCE_LABEL_CHARS - 1));
+    expect(hasLoneSurrogate(parsed.sourceLabel!)).toBe(false);
+
+    const merged = mergeImportedSegments(parsed.segments, { [emojiSpeaker]: 'participant' }, { format: 'json' });
+    expect(merged.ok).toBe(true);
+    if (!merged.ok) return;
+    expect(merged.turns[0].speaker).toBe('s'.repeat(199));
+    expect(hasLoneSurrogate(merged.turns[0].speaker!)).toBe(false);
+    expect(truncateUtf16('x🧪y', 2)).toBe('x');
+    expect(truncateUtf16('x🧪y', 3)).toBe('x🧪');
   });
 });

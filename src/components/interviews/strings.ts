@@ -130,6 +130,21 @@ export const S = {
       importedCount > 0
         ? `Imported ${plural(importedCount, 'transcript', 'transcripts')} before stopping on ${fileName}: ${reason}`
         : `Stopped on ${fileName}: ${reason}`,
+    batchStoppedReadingsRequested: (requested: number) =>
+      `Asked for ${plural(requested, 'reading', 'readings')}.`,
+    batchStoppedReadingLimited: (requested: number, notStarted: number, seconds: number) => {
+      const minutes = plural(Math.max(1, Math.ceil(seconds / 60)), 'minute', 'minutes');
+      if (requested > 0) {
+        return `Asked for ${plural(requested, 'reading', 'readings')}. The installation’s limit on AI requests was reached, so ${plural(notStarted, 'reading was', 'readings were')} not started — try again on ${notStarted === 1 ? 'its page' : 'their pages'} in ${minutes}.`;
+      }
+      return `The installation’s limit on AI requests is reached, so ${notStarted === 1 ? 'no reading was' : 'no readings were'} started — try again on ${notStarted === 1 ? 'its page' : 'their pages'} in ${minutes}.`;
+    },
+    batchStoppedReadingFailed: (requested: number, failed: number) => {
+      if (requested > 0) {
+        return `Asked for ${plural(requested, 'reading', 'readings')}. ${plural(failed, 'reading', 'readings')} could not be started yet — you can ask for ${failed === 1 ? 'one on its page' : 'them on their pages'}.`;
+      }
+      return `${failed === 1 ? 'A reading' : 'Readings'} could not be started yet — you can ask for ${failed === 1 ? 'one on its page' : 'them on their pages'}.`;
+    },
     batchReason: {
       ambiguous:
         'we couldn’t confirm whether it was imported. Check the list below, or try importing the remaining files again to retry safely.',

@@ -110,8 +110,35 @@ type FocusTarget =
   | { kind: 'file' }
   | { kind: 'textarea' };
 
+function createRoleRecord(): Record<string, SpeakerRole> {
+  return Object.create(null) as Record<string, SpeakerRole>;
+}
+
+function setOwnRole(target: Record<string, SpeakerRole>, speaker: string, role: SpeakerRole): void {
+  Object.defineProperty(target, speaker, {
+    value: role,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+}
+
+function hasOwnRole(record: Readonly<Record<string, SpeakerRole>>, speaker: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, speaker);
+}
+
+function truncateUtf16Safe(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  if (maxChars <= 0) return '';
+  const last = value.charCodeAt(maxChars - 1);
+  if (last >= 0xd800 && last <= 0xdbff) {
+    return value.slice(0, maxChars - 1);
+  }
+  return value.slice(0, maxChars);
+}
+
 function cleanSingleLine(raw: string, maxChars: number): string {
-  return raw.replace(CONTROL_CHARS_RE, ' ').trim().slice(0, maxChars);
+  return truncateUtf16Safe(raw.replace(CONTROL_CHARS_RE, ' ').trim(), maxChars).trimEnd();
 }
 
 /**
@@ -145,14 +172,53 @@ export function buildImportedTurns(
   };
 }
 
-function readFileText(file: File): Promise<string> {
-  if (typeof file.text === 'function') return file.text();
-  return new Promise((resolve, reject) => {
+async function readFileBytes(file: File): Promise<ArrayBuffer> {
+  if (typeof file.arrayBuffer === 'function') {
+    return file.arrayBuffer();
+  }
+  return new Promise<ArrayBuffer>((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onload = () => {
+      if (reader.result instanceof ArrayBuffer) resolve(reader.result);
+      else reject(new Error('unreadable'));
+    };
     reader.onerror = () => reject(reader.error ?? new Error('unreadable'));
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   });
+}
+
+async function readFileText(file: File): Promise<string> {
+  const bytes = await readFileBytes(file);
+  return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+
+function summarizePartialReadings(committed: readonly ImportCompleted[]): string | null {
+  let requestedCount = 0;
+  let failedCount = 0;
+  let limitedCount = 0;
+  let retryAfterSeconds = 0;
+
+  for (const item of committed) {
+    if (item.reading === 'requested') {
+      requestedCount += 1;
+    } else if (item.reading === 'failed') {
+      failedCount += 1;
+    } else if (item.reading !== 'none') {
+      limitedCount += 1;
+      if (retryAfterSeconds === 0) retryAfterSeconds = item.reading.retryAfterSeconds;
+    }
+  }
+
+  if (limitedCount > 0) {
+    return S.import.batchStoppedReadingLimited(requestedCount, limitedCount + failedCount, retryAfterSeconds);
+  }
+  if (failedCount > 0) {
+    return S.import.batchStoppedReadingFailed(requestedCount, failedCount);
+  }
+  if (requestedCount > 0) {
+    return S.import.batchStoppedReadingsRequested(requestedCount);
+  }
+  return null;
 }
 
 function parseConductedDate(raw: string): { ok: true; value: number | null } | { ok: false; error: string } {
@@ -195,11 +261,12 @@ export function ImportInterview({
   const [formatHint, setFormatHint] = useState<TranscriptFormat | undefined>(undefined);
   const [fileError, setFileError] = useState<string | undefined>(undefined);
   const [batchFiles, setBatchFiles] = useState<BatchFileItem[]>([]);
-  const [overrides, setOverrides] = useState<Record<string, SpeakerRole>>({});
+  const [overrides, setOverrides] = useState<Record<string, SpeakerRole>>(() => createRoleRecord());
   const [language, setLanguage] = useState<InterviewLanguage>(defaultLanguage);
   const [sourceLabel, setSourceLabel] = useState('');
   const [conductedDate, setConductedDate] = useState('');
   const [afterImport, setAfterImport] = useState<AfterImport>('none');
+  const [loadingFiles, setLoadingFiles] = useState(false);
   const [busy, setBusy] = useState(false);
   const [batchProgress, setBatchProgress] = useState<{ current: number; total: number } | null>(null);
 
@@ -284,14 +351,32 @@ export function ImportInterview({
   }, [batchMode, batchFiles, parsed]);
 
   const effectiveMapping = useMemo<Record<string, SpeakerRole>>(() => {
-    if (activeSpeakers.length === 0) return {};
+    const out = createRoleRecord();
+    if (activeSpeakers.length === 0) return out;
     const defaults = defaultSpeakerRoles(activeSpeakers);
-    const out: Record<string, SpeakerRole> = {};
     for (const speaker of activeSpeakers) {
-      out[speaker] = Object.prototype.hasOwnProperty.call(overrides, speaker) ? overrides[speaker] : defaults[speaker];
+      const role = hasOwnRole(overrides, speaker)
+        ? overrides[speaker]
+        : hasOwnRole(defaults, speaker)
+          ? defaults[speaker]
+          : 'participant';
+      setOwnRole(out, speaker, role);
     }
     return out;
   }, [activeSpeakers, overrides]);
+
+  const freezeEffectiveMapping = useCallback((): Record<string, SpeakerRole> => {
+    const frozen = createRoleRecord();
+    for (const key of Object.keys(overrides)) {
+      setOwnRole(frozen, key, overrides[key]);
+    }
+    for (const speaker of activeSpeakers) {
+      if (hasOwnRole(effectiveMapping, speaker)) {
+        setOwnRole(frozen, speaker, effectiveMapping[speaker]);
+      }
+    }
+    return frozen;
+  }, [overrides, activeSpeakers, effectiveMapping]);
 
   const mapped = useMemo(() => {
     if (batchMode || !parsed || !parsed.ok) return null;
@@ -323,92 +408,106 @@ export function ImportInterview({
     const seq = ++selectionSeqRef.current;
     clearSaid();
     setFileError(undefined);
+    setLoadingFiles(true);
 
-    if (files.length === 1) {
-      const file = files[0];
-      try {
-        const contents = await readFileText(file);
-        if (seq !== selectionSeqRef.current) return;
-        const hint = formatHintFromFileName(file.name);
-        const parsedFile =
-          contents.trim() === '' ? null : parseTranscriptSource(contents, hint ? { formatHint: hint } : undefined);
-        const suggestedLabel = cleanSingleLine(
-          parsedFile?.ok && parsedFile.sourceLabel ? parsedFile.sourceLabel : file.name,
-          MAX_SOURCE_LABEL_CHARS,
-        );
-        batchKeyMapRef.current.clear();
-        setBatchFiles([]);
-        setFormatHint(hint);
-        setRawText(contents);
-        setOverrides({});
-        setSourceLabel((current) => {
-          if (!sourceLabelEditedRef.current || current.trim() === '') {
-            sourceLabelEditedRef.current = false;
-            return suggestedLabel;
-          }
-          return current;
-        });
-      } catch {
-        if (seq !== selectionSeqRef.current) return;
-        batchKeyMapRef.current.clear();
-        setBatchFiles([]);
-        setFileError(S.import.fileUnreadable);
-      }
-      return;
-    }
-
-    const loaded = await Promise.all(
-      files.map(async (file): Promise<BatchFileItem> => {
-        const id = `batch-file-${++batchIdSeqRef.current}`;
-        const hint = formatHintFromFileName(file.name);
+    try {
+      if (files.length === 1) {
+        const file = files[0];
         try {
           const contents = await readFileText(file);
-          const parsedFile = parseTranscriptSource(contents, hint ? { formatHint: hint } : undefined);
-          const embedded = parsedFile.ok ? parsedFile.sourceLabel : null;
-          return {
-            id,
-            fileName: file.name,
-            readable: true,
-            rawText: contents,
-            formatHint: hint,
-            parsed: parsedFile,
-            sourceLabel: cleanSingleLine(embedded ?? file.name, MAX_SOURCE_LABEL_CHARS),
-            hasEmbeddedSourceLabel: embedded !== null,
-          };
+          if (seq !== selectionSeqRef.current) return;
+          const hint = formatHintFromFileName(file.name);
+          const parsedFile =
+            contents.trim() === '' ? null : parseTranscriptSource(contents, hint ? { formatHint: hint } : undefined);
+          const suggestedLabel = cleanSingleLine(
+            parsedFile?.ok && parsedFile.sourceLabel ? parsedFile.sourceLabel : file.name,
+            MAX_SOURCE_LABEL_CHARS,
+          );
+          batchKeyMapRef.current.clear();
+          setBatchFiles([]);
+          setFormatHint(hint);
+          setRawText(contents);
+          setOverrides(createRoleRecord());
+          setSourceLabel((current) => {
+            if (!sourceLabelEditedRef.current || current.trim() === '') {
+              sourceLabelEditedRef.current = false;
+              return suggestedLabel;
+            }
+            return current;
+          });
         } catch {
-          return {
-            id,
-            fileName: file.name,
-            readable: false,
-            readError: S.import.fileUnreadable,
-            formatHint: hint,
-            sourceLabel: cleanSingleLine(file.name, MAX_SOURCE_LABEL_CHARS),
-            hasEmbeddedSourceLabel: false,
-          };
+          if (seq !== selectionSeqRef.current) return;
+          batchKeyMapRef.current.clear();
+          importKeyRef.current = null;
+          setBatchFiles([]);
+          setRawText('');
+          setFormatHint(undefined);
+          setOverrides(createRoleRecord());
+          setFileError(S.import.fileUnreadable);
         }
-      }),
-    );
+        return;
+      }
 
-    if (seq !== selectionSeqRef.current) return;
-    batchKeyMapRef.current.clear();
-    importKeyRef.current = null;
-    setRawText('');
-    setFormatHint(undefined);
-    setFileError(undefined);
-    setConductedDate('');
-    setOverrides({});
-    setBatchFiles(loaded);
+      const loaded = await Promise.all(
+        files.map(async (file): Promise<BatchFileItem> => {
+          const id = `batch-file-${++batchIdSeqRef.current}`;
+          const hint = formatHintFromFileName(file.name);
+          try {
+            const contents = await readFileText(file);
+            const parsedFile = parseTranscriptSource(contents, hint ? { formatHint: hint } : undefined);
+            const embedded = parsedFile.ok ? parsedFile.sourceLabel : null;
+            return {
+              id,
+              fileName: file.name,
+              readable: true,
+              rawText: contents,
+              formatHint: hint,
+              parsed: parsedFile,
+              sourceLabel: cleanSingleLine(embedded ?? file.name, MAX_SOURCE_LABEL_CHARS),
+              hasEmbeddedSourceLabel: embedded !== null,
+            };
+          } catch {
+            return {
+              id,
+              fileName: file.name,
+              readable: false,
+              readError: S.import.fileUnreadable,
+              formatHint: hint,
+              sourceLabel: cleanSingleLine(file.name, MAX_SOURCE_LABEL_CHARS),
+              hasEmbeddedSourceLabel: false,
+            };
+          }
+        }),
+      );
+
+      if (seq !== selectionSeqRef.current) return;
+      batchKeyMapRef.current.clear();
+      importKeyRef.current = null;
+      setRawText('');
+      setFormatHint(undefined);
+      setFileError(undefined);
+      setConductedDate('');
+      setOverrides(createRoleRecord());
+      setBatchFiles(loaded);
+    } finally {
+      if (seq === selectionSeqRef.current) {
+        setLoadingFiles(false);
+      }
+    }
   };
 
   const removeBatchFile = (id: string) => {
     const index = batchFiles.findIndex((item) => item.id === id);
     if (index === -1) return;
+    selectionSeqRef.current += 1;
+    setLoadingFiles(false);
     clearSaid();
     batchKeyMapRef.current.delete(id);
     const remaining = batchFiles.filter((item) => item.id !== id);
 
     if (remaining.length >= 2) {
       const nextTarget = remaining[Math.min(index, remaining.length - 1)];
+      setOverrides(freezeEffectiveMapping());
       focusNext({ kind: 'remove', id: nextTarget.id });
       setBatchFiles(remaining);
       return;
@@ -421,6 +520,7 @@ export function ImportInterview({
 
     if (remaining.length === 1) {
       const [only] = remaining;
+      setOverrides(freezeEffectiveMapping());
       importKeyRef.current = batchKeyMapRef.current.get(only.id) ?? null;
       batchKeyMapRef.current.delete(only.id);
       setFormatHint(only.formatHint);
@@ -428,6 +528,7 @@ export function ImportInterview({
       setFileError(only.readable ? undefined : only.readError);
       setSourceLabel(only.sourceLabel);
     } else {
+      setOverrides(createRoleRecord());
       importKeyRef.current = null;
       setFormatHint(undefined);
       setRawText('');
@@ -437,6 +538,8 @@ export function ImportInterview({
   };
 
   const clearBatch = () => {
+    selectionSeqRef.current += 1;
+    setLoadingFiles(false);
     clearSaid();
     batchKeyMapRef.current.clear();
     importKeyRef.current = null;
@@ -446,27 +549,39 @@ export function ImportInterview({
     setRawText('');
     setFormatHint(undefined);
     setFileError(undefined);
-    setOverrides({});
+    setOverrides(createRoleRecord());
     sourceLabelEditedRef.current = false;
     setSourceLabel('');
   };
 
   const onTextChange = (event: ChangeEvent<HTMLTextAreaElement>) => {
+    selectionSeqRef.current += 1;
+    setLoadingFiles(false);
     clearSaid();
+    setFileError(undefined);
     setFormatHint(undefined);
     setRawText(event.target.value);
   };
 
   const setRoleFor = (speaker: string, role: SpeakerRole) => {
     clearSaid();
-    setOverrides((current) => ({ ...current, [speaker]: role }));
+    setOverrides((current) => {
+      const next = createRoleRecord();
+      for (const key of Object.keys(current)) {
+        setOwnRole(next, key, current[key]);
+      }
+      setOwnRole(next, speaker, role);
+      return next;
+    });
   };
 
   const parseError = !batchMode && parsed && !parsed.ok ? parsed.error : undefined;
   const mappingError = !batchMode && mapped && !mapped.ok ? mapped.error : undefined;
-  const canSubmit = batchMode
-    ? batchEvaluations.length > 0 && batchEvaluations.every((entry) => entry.error === undefined && entry.mapped?.ok)
-    : Boolean(parsed?.ok && mapped?.ok && conducted.ok);
+  const canSubmit = !loadingFiles && (
+    batchMode
+      ? batchEvaluations.length > 0 && batchEvaluations.every((entry) => entry.error === undefined && entry.mapped?.ok)
+      : !fileError && Boolean(parsed?.ok && mapped?.ok && conducted.ok)
+  );
 
   const submitSingle = async () => {
     if (busy || !parsed?.ok || !mapped?.ok || !conducted.ok) return;
@@ -532,8 +647,9 @@ export function ImportInterview({
   };
 
   const submitBatch = async () => {
-    if (busy || !batchMode) return;
+    if (busy || loadingFiles || !batchMode) return;
 
+    const batchMappingSnapshot = freezeEffectiveMapping();
     const readyItems: Array<{
       item: BatchFileItem;
       turns: ImportInterviewTurnInput[];
@@ -618,6 +734,7 @@ export function ImportInterview({
       }
       if (committed.length > 0) {
         onPartialImported?.(committed);
+        setOverrides(batchMappingSnapshot);
         setBatchFiles((existing) => existing.filter((entry) => !committedIds.has(entry.id)));
       }
       if (reply.status === 'ambiguous') {
@@ -625,8 +742,14 @@ export function ImportInterview({
       }
       setBusy(false);
       setBatchProgress(null);
+      const baseStopped = S.import.batchStopped(
+        committed.length,
+        current.item.fileName,
+        S.import.batchReason[reply.status],
+      );
+      const readingNote = summarizePartialReadings(committed);
       say({
-        words: S.import.batchStopped(committed.length, current.item.fileName, S.import.batchReason[reply.status]),
+        words: readingNote ? `${baseStopped} ${readingNote}` : baseStopped,
         failed: true,
       });
       return;
@@ -639,6 +762,7 @@ export function ImportInterview({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    if (busy || loadingFiles) return;
     if (batchMode) {
       await submitBatch();
     } else {
@@ -762,7 +886,7 @@ export function ImportInterview({
                     <Choice
                       legend={S.import.roleFor(speaker)}
                       hideLegend
-                      value={effectiveMapping[speaker] ?? 'participant'}
+                      value={hasOwnRole(effectiveMapping, speaker) ? effectiveMapping[speaker] : 'participant'}
                       options={SPEAKER_ROLE_OPTIONS}
                       onChange={(next) => setRoleFor(speaker, next)}
                     />
