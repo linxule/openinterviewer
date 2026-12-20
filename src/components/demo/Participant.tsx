@@ -48,6 +48,11 @@ function DemoChooser({ demo }: { demo: DemoSession }) {
             />
           ))}
         </Shelf>
+        <div>
+          <Button type="button" variant="quiet" data-testid="demo-open-researcher" onClick={demo.openAsResearcher}>
+            Or open a study as its researcher
+          </Button>
+        </div>
         <p className="max-w-measure">
           Both studies, their participants and their records are fictional. No model runs here: the questions, readings
           and analysis were written in advance. Nothing you choose or type leaves this tab, and a refresh clears it.

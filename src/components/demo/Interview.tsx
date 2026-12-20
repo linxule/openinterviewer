@@ -1,7 +1,14 @@
 import { useRef, useState } from 'react';
-import { Button, Code, Coordinate, Empty, ENDING_WORDS, Facts, Field, Mark, MarkNote, Memo, Outcome, Section, Transcript, Turn, type MarkedBy, useFocusNext } from '@/components/ui';
+import {
+  Button, Code, Coordinate, Empty, ENDING_WORDS, Facts, Field, Mark, MarkNote, Memo, Outcome, Section, Transcript, Turn,
+  type MarkedBy, useFocusNext, useOutcome,
+} from '@/components/ui';
+import { S as APS } from '@/components/analysisProtocol/strings';
+import { REASONING_EFFORT_LABELS } from '@/lib/providers/effort';
+import { EvidenceCitation } from './EvidenceCitation';
 import { DemoReadingView } from './Reading';
-import type { DemoInterview, DemoPassage } from './records';
+import type { DemoContrastingReading, DemoInterview, DemoPassage } from './records';
+import { contrastingReadingFor } from './run';
 import type { DemoScript } from './script';
 import { S as MS } from '@/components/memos/strings';
 import { S as PaS } from '@/components/passages/strings';
@@ -11,8 +18,10 @@ export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; in
   const { number, participant, reference, ending, path, reading } = interview;
   const { script } = demo;
   const { tracedTurn } = demo.researcher;
-  const { codebook } = demo.study.protocol;
+  const { protocol: { codebook }, version } = demo.study;
   const visitor = script.participant.number;
+  const readingHeading = useRef<HTMLHeadingElement>(null);
+  const focusReading = useFocusNext(() => readingHeading.current);
 
   return (
     <>
@@ -27,8 +36,29 @@ export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; in
       </p>
       <Section id="demo-reading" title="Reading and citation trace">
         {reading ? (
-          <DemoReadingView interview={interview} reading={reading} visitor={visitor} initiallyOpen={number === visitor} heading="h3" />
-        ) : <Empty>No reading yet.</Empty>}
+          <div className="space-y-10">
+            <DemoReadingView
+              interview={interview}
+              reading={reading}
+              visitor={visitor}
+              initiallyOpen={number === visitor}
+              heading="h3"
+              headingRef={readingHeading}
+            />
+            <ReadingComparison demo={demo} interview={interview} />
+          </div>
+        ) : (
+          <Empty action={interview.source === 'imported' ? (
+            <Button type="button" variant="quiet" onClick={() => {
+              focusReading(null);
+              demo.runInterviewReading(number);
+            }}>
+              Get pre-written reading
+            </Button>
+          ) : undefined}>
+            No reading yet.
+          </Empty>
+        )}
       </Section>
       <Section id="demo-passages" title="Passages and transcript">
         <Transcript className="pt-2">
@@ -53,7 +83,9 @@ export function DemoInterviewDetail({ demo, interview }: { demo: DemoSession; in
                     passage={passage}
                     by={by}
                     proposed={!codebook.includes(passage.code)}
+                    added={`${APS.codebook.promoted(passage.code)} Saved as version ${version.number + 1}.`}
                     onToggle={() => demo.toggleSuggestion(number, turnNumber)}
+                    onAdd={() => demo.promoteCodeToCodebook(passage.code)}
                   />
                 ) : undefined}
               >
@@ -81,36 +113,147 @@ function markedBy(passage: DemoPassage, researcher: string): MarkedBy {
     : { kind: 'model' };
 }
 
-function PassageNote({ script, passage, by, proposed, onToggle }: {
+function PassageNote({ script, passage, by, proposed, added, onToggle, onAdd }: {
   script: DemoScript;
   passage: DemoPassage;
   by: MarkedBy;
   proposed: boolean;
+  /** What is said once the passage's code joins the codebook. */
+  added: string;
   onToggle: () => void;
+  onAdd: () => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const focusAction = useFocusNext(() => trigger.current);
+  const { said, say, clear, ref } = useOutcome<{ words: string }>();
+  const suggested = passage.source === 'model';
   return (
     <MarkNote
       by={by}
       code={<Code label={passage.code} proposed={proposed} />}
-      reason={passage.source === 'model' ? passage.reason : undefined}
-      actions={passage.source === 'model' ? (
-        <Button
-          ref={trigger}
-          type="button"
-          variant="text"
-          onClick={() => {
-            focusAction(null);
-            onToggle();
-          }}
-        >
-          {passage.kept ? 'Undo keep' : PaS.note.keep}
-        </Button>
+      reason={suggested ? passage.reason : undefined}
+      actions={suggested || proposed || said ? (
+        <>
+          {suggested ? (
+            <Button
+              ref={trigger}
+              type="button"
+              variant="text"
+              onClick={() => {
+                focusAction(null);
+                clear();
+                onToggle();
+              }}
+            >
+              {passage.kept ? 'Undo keep' : PaS.note.keep}
+            </Button>
+          ) : null}
+          {proposed ? (
+            <Button type="button" variant="text" onClick={() => {
+              say({ words: added });
+              onAdd();
+            }}>
+              {APS.codebook.addToCodebook}
+            </Button>
+          ) : null}
+          {said ? <Outcome ref={ref} size="meta">{said.words}</Outcome> : null}
+        </>
       ) : undefined}
     >
       {passage.source === 'person' ? <Memo author={script.researcher} at={script.date}>{passage.memo}</Memo> : null}
     </MarkNote>
+  );
+}
+
+/**
+ * A second reading of the interview by another model, set beside the first
+ * by the passages each suggested ("Both marked", "Only <model>"), never by
+ * which reading is better. Each turn traces to the transcript.
+ */
+function ReadingComparison({ demo, interview }: { demo: DemoSession; interview: DemoInterview }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusHeading = useFocusNext(() => heading.current);
+  const available = contrastingReadingFor(demo.script, interview);
+  if (!available) return null;
+
+  const contrast = interview.contrastingReading;
+  if (!contrast) {
+    return (
+      <Button type="button" variant="quiet" data-testid="demo-compare-reading" onClick={() => {
+        focusHeading(null);
+        demo.runContrastingReading(interview.number);
+      }}>
+        {`${PaS.reading.compare.choose} ${available.model}`}
+      </Button>
+    );
+  }
+
+  return (
+    <section aria-labelledby="demo-comparison-heading" className="max-w-measure space-y-4">
+      <div className="space-y-1">
+        <h3 ref={heading} id="demo-comparison-heading" tabIndex={-1} className="text-heading text-ink-900">
+          {`${PaS.reading.compare.title} ${contrast.model}`}
+        </h3>
+        <p>
+          <Facts items={['Reading model', <Coordinate key="model">{contrast.model}</Coordinate>, `${REASONING_EFFORT_LABELS[contrast.effort]} thinking`]} />
+        </p>
+        <p className="text-meta text-ink-500">Pre-written for this demo. No model wrote this reading.</p>
+      </div>
+      <MarkedByEach demo={demo} interview={interview} contrast={contrast} />
+      <h4 className="text-body font-bold text-ink-900">{contrast.theme}</h4>
+      <p className="text-prose text-ink-900">{contrast.summary}</p>
+      <p>
+        {contrast.interpretation}{' '}
+        <EvidenceCitation
+          label={`t.${contrast.evidenceTurn}`}
+          interview={interview}
+          visitor={demo.script.participant.number}
+          turn={contrast.evidenceTurn}
+        />
+      </p>
+    </section>
+  );
+}
+
+/** Which turns each reading suggested a passage at, with the code each gave. */
+function MarkedByEach({ demo, interview, contrast }: {
+  demo: DemoSession;
+  interview: DemoInterview;
+  contrast: DemoContrastingReading;
+}) {
+  const { codebook } = demo.study.protocol;
+  const firstModel = interview.readingMeta?.model ?? 'the first reading';
+  // Two readings by one model are told apart by their order.
+  const [first, second] = firstModel === contrast.model
+    ? [`${firstModel}, reading 1`, `${contrast.model}, reading 2`]
+    : [firstModel, contrast.model];
+  const firstMarks = new Map(interview.passages.flatMap((passage) => passage.source === 'model' ? [[passage.turn, passage.code] as const] : []));
+  const secondMarks = new Map([[contrast.markedTurn, contrast.markedCode]]);
+  const turns = [...new Set([...firstMarks.keys(), ...secondMarks.keys()])].sort((a, b) => a - b);
+  const code = (label: string) => <Code key={label} label={label} proposed={!codebook.includes(label)} />;
+
+  return (
+    <ul aria-label="Passages each reading suggested" className="space-y-2">
+      {turns.map((turn) => {
+        const a = firstMarks.get(turn);
+        const b = secondMarks.get(turn);
+        const who = a && b ? PaS.reading.compare.both : `${PaS.reading.compare.only} ${a ? first : second}`;
+        const codes = a && b
+          ? a === b ? code(a) : <span key="codes">{first}: {code(a)}; {second}: {code(b)}</span>
+          : code((a ?? b)!);
+        return (
+          <li key={turn}>
+            <Facts items={[
+              who,
+              <Button key="turn" type="button" variant="text" aria-label={`t.${turn}, trace in transcript`} onClick={() => demo.openInterview(interview.number, turn)}>
+                <Coordinate className="text-inherit">t.{turn}</Coordinate>
+              </Button>,
+              codes,
+            ]} />
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

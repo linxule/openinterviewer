@@ -1,29 +1,30 @@
 import { useRef, useState } from 'react';
 import {
   Button,
+  Code,
   CONTROL,
-  Coordinate,
   Facts,
   Field,
-  ModelEffortField,
   Outcome,
   Stage,
   useFocusNext,
+  useOutcome,
 } from '@/components/ui';
+import { S as APS, type AnalysisJob } from '@/components/analysisProtocol/strings';
 import { cn } from '@/lib/cn';
-import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
-import {
-  buildEffortOptions,
-  buildModelGroupsWithCatalog,
-  coerceEffortForModel,
-  resolveSupportedEfforts,
-} from '@/lib/providers/catalogTypes';
-import { ANALYSIS_EFFORT, REASONING_EFFORT_LABELS } from '@/lib/providers/effort';
+import { ANALYSIS_EFFORT } from '@/lib/providers/effort';
+import { EditableList } from './EditableList';
+import { DemoModelField, ModelShortcuts } from './ModelField';
 import type { DemoModelSetting, DemoProtocol } from './study';
 import type { DemoAnalysisStage, DemoSession } from './useDemo';
 
-// Component-memory-only: built statically from curated provider lists with zero network requests.
-const DEMO_MODEL_GROUPS = buildModelGroupsWithCatalog(null);
+const JOBS = ['reading', 'crossCase', 'explore'] as const satisfies readonly AnalysisJob[];
+const JOB_ID_PREFIX: Record<AnalysisJob, string> = {
+  reading: 'demo-analysis-reading',
+  crossCase: 'demo-analysis-crosscase',
+  explore: 'demo-analysis-explore',
+};
+const SHARED_ID_PREFIX = 'demo-analysis-shared';
 
 function sameModel(a: DemoModelSetting, b: DemoModelSetting): boolean {
   return a.provider === b.provider && a.name === b.name && a.reasoning === b.reasoning;
@@ -33,11 +34,14 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
   const { protocol, savedProtocol, version } = demo.study;
   const { analysisStage } = demo.workspace;
   const [showSaved, setShowSaved] = useState(false);
+  // Per task stays chosen while the three tasks happen to agree; it is only a way of showing them.
+  const [perTask, setPerTask] = useState(false);
 
   const focusHeadingRef = useRef<HTMLHeadingElement>(null);
   const codebookHeadingRef = useRef<HTMLHeadingElement>(null);
   const modelsHeadingRef = useRef<HTMLHeadingElement>(null);
   const savedOutcomeRef = useRef<HTMLParagraphElement>(null);
+  const scope = useRef<HTMLDivElement>(null);
 
   const focusNext = useFocusNext((to: DemoAnalysisStage | 'saved') => {
     if (to === 'focus') return focusHeadingRef.current;
@@ -45,6 +49,7 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
     if (to === 'models') return modelsHeadingRef.current;
     return savedOutcomeRef.current;
   });
+  const focusControl = useFocusNext((id: string) => scope.current?.querySelector<HTMLElement>(`#${id}`));
 
   function change(updated: DemoProtocol) {
     setShowSaved(false);
@@ -62,14 +67,18 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
     demo.saveVersion('analysis-protocol');
   }
 
-  const { reading, crossCase, explore } = protocol.models;
-  const savedModels = savedProtocol.models;
-  const supportedEfforts = resolveSupportedEfforts(
-    null,
-    reading.provider,
-    reading.name,
-  );
-  const effortOptions = buildEffortOptions(supportedEfforts);
+  const { models } = protocol;
+  const allSame = sameModel(models.reading, models.crossCase) && sameModel(models.reading, models.explore);
+  const split = perTask || !allSame;
+
+  function changeModels(next: Partial<DemoProtocol['models']>) {
+    change({ ...protocol, models: { ...models, ...next } });
+  }
+
+  function openModelsAt(prefix: string, control: 'model' | 'effort') {
+    focusControl(`${prefix}-${control}`);
+    demo.changeWorkspace('analysisStage', 'models');
+  }
 
   const nonEmptyCodes = protocol.codebook.map((code) => code.trim()).filter((code) => code.length > 0);
   const codebookPreview =
@@ -81,13 +90,10 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
   const codebookDirty =
     protocol.codebook.length !== savedProtocol.codebook.length
     || protocol.codebook.some((code, index) => code !== savedProtocol.codebook[index]);
-  const modelsDirty =
-    !sameModel(reading, savedModels.reading)
-    || !sameModel(crossCase, savedModels.crossCase)
-    || !sameModel(explore, savedModels.explore);
+  const modelsDirty = JOBS.some((job) => !sameModel(models[job], savedProtocol.models[job]));
 
   return (
-    <div className="font-sans">
+    <div ref={scope} className="font-sans">
       <p className="mb-8 max-w-measure text-meta text-ink-500">
         Research question: <span className="text-ink-900">{protocol.researchQuestion}</span>
       </p>
@@ -132,74 +138,117 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
         headingRef={codebookHeadingRef}
         summary={codebookPreview}
       >
-        <DirectCodebook
-          codes={protocol.codebook}
-          onChange={(nextCodes) => change({ ...protocol, codebook: nextCodes })}
+        <EditableList
+          label="Codes"
+          items={protocol.codebook}
+          name={(code, index) => code.trim() || `code ${index + 1}`}
+          addLabel={APS.codebook.add}
+          onChange={(codebook) => change({ ...protocol, codebook })}
+          renderItem={(index, insertAfter) => (
+            <input
+              type="text"
+              aria-label={`Code ${index + 1}`}
+              value={protocol.codebook[index]}
+              placeholder={APS.codebook.labelField}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  insertAfter();
+                }
+              }}
+              onChange={(event) => change({
+                ...protocol,
+                codebook: protocol.codebook.map((code, position) => (position === index ? event.target.value : code)),
+              })}
+              className={cn(CONTROL, 'min-h-11 min-w-0 flex-1 font-sans text-body font-semibold md:min-h-9')}
+            />
+          )}
         />
+        <ProposedCodes demo={demo} />
       </Stage>
 
       <Stage
         id="demo-analysis-models"
         step={3}
-        title="Analysis models"
-        intro="The models used for single-interview readings, cross-interview comparisons, and transcript questions."
+        title={APS.models.title}
+        intro={APS.models.intro}
         open={analysisStage === 'models'}
         dirty={modelsDirty}
         onOpen={() => demo.changeWorkspace('analysisStage', 'models')}
         onClose={() => demo.changeWorkspace('analysisStage', null)}
         headingRef={modelsHeadingRef}
-        summary={
-          <Facts
-            items={[
-              'All analysis tasks',
-              <Coordinate key="model">{reading.name}</Coordinate>,
-              `${REASONING_EFFORT_LABELS[reading.reasoning]} thinking`,
-            ]}
-          />
-        }
+        summary={split ? (
+          <ul className="space-y-1">
+            {JOBS.map((job) => (
+              <li key={job}>
+                <Facts items={[
+                  APS.models.taskHeading[job],
+                  <ModelShortcuts
+                    key="model"
+                    task={APS.models.taskHeading[job]}
+                    setting={models[job]}
+                    onOpen={(control) => openModelsAt(JOB_ID_PREFIX[job], control)}
+                  />,
+                ]} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <Facts items={[
+            'All analysis tasks',
+            <ModelShortcuts
+              key="model"
+              task="analysis"
+              setting={models.reading}
+              onOpen={(control) => openModelsAt(SHARED_ID_PREFIX, control)}
+            />,
+          ]} />
+        )}
       >
-        <div className="max-w-measure">
-          <ModelEffortField
-            idPrefix="demo-analysis-shared"
-            modelLabel="Model"
-            effortLabel="Thinking"
-            provider={reading.provider}
-            model={reading.name}
-            effort={reading.reasoning}
-            groups={DEMO_MODEL_GROUPS}
-            efforts={effortOptions}
-            defaultModelForProvider={(provider) => DEFAULT_MODEL_BY_PROVIDER[provider]}
-            onModelChange={({ provider, model }) => {
-              const nextSupported = resolveSupportedEfforts(null, provider, model);
-              const nextEffort = coerceEffortForModel(
-                reading.reasoning,
-                nextSupported,
-                ANALYSIS_EFFORT,
-              );
-              const nextSetting: DemoModelSetting = { provider, name: model, reasoning: nextEffort };
-              change({
-                ...protocol,
-                models: {
-                  ...protocol.models,
-                  reading: nextSetting,
-                  crossCase: nextSetting,
-                  explore: nextSetting,
-                },
-              });
-            }}
-            onEffortChange={(effort) => {
-              const nextSetting: DemoModelSetting = { ...reading, reasoning: effort };
-              change({
-                ...protocol,
-                models: {
-                  ...protocol.models,
-                  reading: nextSetting,
-                  crossCase: nextSetting,
-                  explore: nextSetting,
-                },
-              });
-            }}
-          />
+        <div className="max-w-measure space-y-5">
+          <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-body text-ink-900 md:min-h-9">
+            <input
+              id="demo-analysis-same-model"
+              type="checkbox"
+              checked={!split}
+              onChange={(event) => {
+                if (!event.target.checked) {
+                  setPerTask(true);
+                  return;
+                }
+                setPerTask(false);
+                if (!allSame) changeModels({ crossCase: models.reading, explore: models.reading });
+              }}
+              className="size-4 accent-action"
+            />
+            <span>{APS.models.sameCheckbox}</span>
+          </label>
+          {split ? (
+            <div className="space-y-6">
+              {JOBS.map((job) => (
+                <div key={job} role="group" aria-labelledby={`${JOB_ID_PREFIX[job]}-heading`} className="space-y-2">
+                  <h3 id={`${JOB_ID_PREFIX[job]}-heading`} className="text-body font-bold text-ink-900">
+                    {APS.models.taskHeading[job]}
+                  </h3>
+                  <DemoModelField
+                    idPrefix={JOB_ID_PREFIX[job]}
+                    modelLabel="Model"
+                    setting={models[job]}
+                    fallbackEffort={ANALYSIS_EFFORT}
+                    onChange={(setting) => changeModels({ [job]: setting })}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <DemoModelField
+              idPrefix={SHARED_ID_PREFIX}
+              modelLabel="Model"
+              setting={models.reading}
+              fallbackEffort={ANALYSIS_EFFORT}
+              onChange={(setting) => changeModels({ reading: setting, crossCase: setting, explore: setting })}
+            />
+          )}
         </div>
       </Stage>
 
@@ -217,153 +266,40 @@ export function DemoAnalysisProtocolPlace({ demo }: { demo: DemoSession }) {
   );
 }
 
-type DemoCodeFocus =
-  | { kind: 'input'; index: number }
-  | { kind: 'move'; index: number; dir: 'up' | 'down' }
-  | { kind: 'add' };
+/** Codes a reading gave a passage that the codebook does not hold yet, each one click from joining it. */
+function ProposedCodes({ demo }: { demo: DemoSession }) {
+  const { codebook } = demo.study.protocol;
+  const held = new Set(codebook.map((code) => code.trim()));
+  const proposed = [...new Set(demo.study.interviews.flatMap((interview) => interview.passages
+    .filter((passage) => passage.source === 'model' && !held.has(passage.code.trim()))
+    .map((passage) => passage.code)))];
+  const { said, say, ref } = useOutcome<{ words: string }>();
 
-function DirectCodebook({
-  codes,
-  onChange,
-}: {
-  codes: readonly string[];
-  onChange: (nextCodes: readonly string[]) => void;
-}) {
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const listRootRef = useRef<HTMLOListElement>(null);
-  const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
-  const addButtonRef = useRef<HTMLButtonElement>(null);
-
-  const focusNext = useFocusNext<DemoCodeFocus>((req) => {
-    if (req.kind === 'add') return addButtonRef.current;
-    if (req.kind === 'move') {
-      const row = listRootRef.current?.querySelector<HTMLElement>(`li[data-index="${req.index}"]`);
-      return (
-        row?.querySelector<HTMLElement>(`[data-focus="${req.dir}"]`)
-        ?? inputRefs.current[req.index]
-        ?? null
-      );
-    }
-    return inputRefs.current[req.index] ?? null;
-  });
-
-  const appendCode = (afterIndex?: number) => {
-    const insertAt = afterIndex === undefined ? codes.length : afterIndex + 1;
-    const next = [...codes.slice(0, insertAt), '', ...codes.slice(insertAt)];
-    onChange(next);
-    setActiveIndex(insertAt);
-    focusNext({ kind: 'input', index: insertAt });
-  };
-
-  const removeCode = (index: number) => {
-    const next = codes.filter((_, idx) => idx !== index);
-    onChange(next);
-    if (next.length > 0) {
-      const nextFocus = Math.min(index, next.length - 1);
-      setActiveIndex(nextFocus);
-      focusNext({ kind: 'input', index: nextFocus });
-    } else {
-      setActiveIndex(null);
-      focusNext({ kind: 'add' });
-    }
-  };
-
-  const moveCode = (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= codes.length) return;
-    const next = [...codes];
-    const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved);
-    onChange(next);
-    setActiveIndex(target);
-    focusNext({ kind: 'move', index: target, dir: delta < 0 ? 'up' : 'down' });
-  };
-
+  if (proposed.length === 0 && !said) return null;
   return (
-    <div className="max-w-measure space-y-4">
-      {codes.length > 0 ? (
-        <ol ref={listRootRef} aria-label="Codes" className="space-y-3">
-          {codes.map((label, index) => {
-            const isActive = activeIndex === index;
-            return (
-              <li
-                key={index}
-                data-index={index}
-                onFocusCapture={() => setActiveIndex(index)}
-                className="group space-y-1.5"
+    <section aria-labelledby="demo-proposed-codes-heading" className="max-w-measure space-y-3 pt-4">
+      <h3 id="demo-proposed-codes-heading" className="text-body font-bold text-ink-900">{APS.codebook.proposedHeading}</h3>
+      {proposed.length > 0 ? (
+        <ul className="space-y-2">
+          {proposed.map((code) => (
+            <li key={code} className="flex flex-wrap items-baseline gap-x-4">
+              <Code label={code} proposed />
+              <Button
+                type="button"
+                variant="text"
+                aria-label={`${APS.codebook.addToCodebook}: ${code}`}
+                onClick={() => {
+                  say({ words: `${APS.codebook.promoted(code)} Saved as version ${demo.study.version.number + 1}.` });
+                  demo.promoteCodeToCodebook(code);
+                }}
               >
-                <div className="flex flex-wrap items-center gap-3">
-                  <input
-                    ref={(node) => {
-                      inputRefs.current[index] = node;
-                    }}
-                    type="text"
-                    aria-label={`Code ${index + 1}`}
-                    value={label}
-                    placeholder="Code name"
-                    onKeyDown={(event) => {
-                      if (
-                        event.key === 'Enter'
-                        && !event.shiftKey
-                        && !event.nativeEvent.isComposing
-                      ) {
-                        event.preventDefault();
-                        appendCode(index);
-                      }
-                    }}
-                    onChange={(event) =>
-                      onChange(codes.map((entry, idx) => (idx === index ? event.target.value : entry)))
-                    }
-                    className={cn(CONTROL, 'min-h-11 min-w-0 flex-1 font-sans text-body font-semibold md:min-h-9')}
-                  />
-                  <div
-                    className={cn(
-                      'flex flex-wrap items-baseline gap-x-3',
-                      !isActive && '[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity',
-                    )}
-                  >
-                    {index > 0 ? (
-                      <Button
-                        type="button"
-                        variant="text"
-                        data-focus="up"
-                        aria-label={`Move ${label.trim() || `code ${index + 1}`} up`}
-                        onClick={() => moveCode(index, -1)}
-                      >
-                        Move up
-                      </Button>
-                    ) : null}
-                    {index < codes.length - 1 ? (
-                      <Button
-                        type="button"
-                        variant="text"
-                        data-focus="down"
-                        aria-label={`Move ${label.trim() || `code ${index + 1}`} down`}
-                        onClick={() => moveCode(index, 1)}
-                      >
-                        Move down
-                      </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      variant="text"
-                      aria-label={`Remove ${label.trim() || `code ${index + 1}`}`}
-                      onClick={() => removeCode(index)}
-                    >
-                      Remove
-                    </Button>
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
+                {APS.codebook.addToCodebook}
+              </Button>
+            </li>
+          ))}
+        </ul>
       ) : null}
-      <div>
-        <Button ref={addButtonRef} type="button" variant="quiet" onClick={() => appendCode()}>
-          + Add code
-        </Button>
-      </div>
-    </div>
+      {said ? <Outcome ref={ref} size="meta">{said.words}</Outcome> : null}
+    </section>
   );
 }

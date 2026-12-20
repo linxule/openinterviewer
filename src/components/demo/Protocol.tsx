@@ -2,32 +2,27 @@ import { useRef, useState } from 'react';
 import {
   Button,
   Choice,
-  Coordinate,
   Facts,
   Field,
   Ground,
   GroundChoice,
-  ModelEffortField,
   Outcome,
   Stage,
   studyGround,
   useFocusNext,
 } from '@/components/ui';
 import { LANGUAGE_TAGS, languageName } from '@/lib/i18n/languages';
-import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
-import {
-  buildEffortOptions,
-  buildModelGroupsWithCatalog,
-  coerceEffortForModel,
-  resolveSupportedEfforts,
-} from '@/lib/providers/catalogTypes';
-import { INTERVIEW_DEFAULT_EFFORT, REASONING_EFFORT_LABELS } from '@/lib/providers/effort';
+import { INTERVIEW_DEFAULT_EFFORT } from '@/lib/providers/effort';
 import { ConsentPage, Preview } from '@/components/protocol/ParticipantPages';
+import { EditableList } from './EditableList';
+import { DemoModelField, ModelShortcuts } from './ModelField';
+import { QUESTION_COUNT } from './script';
 import { consentView, LANGUAGE_CHOICES, type DemoProtocol } from './study';
 import type { DemoInterviewStage, DemoSession } from './useDemo';
 
-// Component-memory-only: built statically from curated provider lists with zero network requests.
-const DEMO_MODEL_GROUPS = buildModelGroupsWithCatalog(null);
+function guideLabel(index: number): string {
+  return index === 0 ? 'Opening question' : `Follow-up ${index}`;
+}
 
 export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
   const { protocol, savedProtocol, version } = demo.study;
@@ -62,10 +57,14 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
     demo.saveVersion('interview-protocol');
   }
 
+  function openInterviewerAt(control: 'model' | 'effort') {
+    focusNext(`#demo-interviewer-${control}`);
+    demo.changeWorkspace('interviewStage', 'interviewer');
+  }
+
   const { interview } = protocol.models;
   const savedInterview = savedProtocol.models.interview;
-  const supportedEfforts = resolveSupportedEfforts(null, interview.provider, interview.name);
-  const effortOptions = buildEffortOptions(supportedEfforts);
+  const guideLength = protocol.topicGuide.length;
 
   const guideDirty =
     protocol.topicGuide.length !== savedProtocol.topicGuide.length
@@ -103,7 +102,7 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
         onClose={() => demo.changeWorkspace('interviewStage', null)}
         onContinue={() => advanceTo('interviewer')}
         headingRef={guideHeadingRef}
-        summary={`${protocol.topicGuide.length} questions · “${protocol.topicGuide[0]}”`}
+        summary={guideLength === 0 ? 'No questions yet.' : `${guideLength} ${guideLength === 1 ? 'question' : 'questions'} · “${protocol.topicGuide[0]}”`}
         aside={
           <Ground tone="wash" className="space-y-3 p-6">
             <p className="text-meta font-bold text-ink-900">Protocol preview</p>
@@ -116,17 +115,32 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
           </Ground>
         }
       >
-        <DirectTextBlocks
-          list="guide"
+        <EditableList
           label="Interview questions"
           items={protocol.topicGuide}
-          onChange={(index, text) =>
-            change({
-              ...protocol,
-              topicGuide: protocol.topicGuide.map((question, position) => (position === index ? text : question)),
-            })
-          }
+          name={(_, index) => guideLabel(index)}
+          addLabel="+ Add question"
+          onChange={(topicGuide) => change({ ...protocol, topicGuide })}
+          renderItem={(index) => (
+            <Field label={guideLabel(index)} htmlFor={`demo-guide-${index}`} className="w-full">
+              <textarea
+                rows={2}
+                value={protocol.topicGuide[index]}
+                onChange={(event) => change({
+                  ...protocol,
+                  topicGuide: protocol.topicGuide.map((question, position) => (position === index ? event.target.value : question)),
+                })}
+              />
+            </Field>
+          )}
         />
+        {guideLength !== QUESTION_COUNT ? (
+          <p className="max-w-measure text-meta text-ink-500">
+            {guideLength > QUESTION_COUNT
+              ? `This scripted interview asks only the first ${QUESTION_COUNT} questions.`
+              : `This scripted interview always asks ${QUESTION_COUNT} questions; where the guide has fewer, it asks the script’s own.`}
+          </p>
+        ) : null}
       </Stage>
 
       <Stage
@@ -143,8 +157,7 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
         summary={
           <Facts
             items={[
-              <Coordinate key="model">{interview.name}</Coordinate>,
-              `${REASONING_EFFORT_LABELS[interview.reasoning]} thinking`,
+              <ModelShortcuts key="model" task="interviewer" setting={interview} onOpen={openInterviewerAt} />,
               `Voice ${protocol.voice.toLowerCase()}`,
             ]}
           />
@@ -158,36 +171,12 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
               onChange={(event) => change({ ...protocol, instructions: event.target.value })}
             />
           </Field>
-          <ModelEffortField
+          <DemoModelField
             idPrefix="demo-interviewer"
             modelLabel="Interviewer model"
-            effortLabel="Thinking"
-            provider={interview.provider}
-            model={interview.name}
-            effort={interview.reasoning}
-            groups={DEMO_MODEL_GROUPS}
-            efforts={effortOptions}
-            defaultModelForProvider={(provider) => DEFAULT_MODEL_BY_PROVIDER[provider]}
-            onModelChange={({ provider, model }) => {
-              const nextSupported = resolveSupportedEfforts(null, provider, model);
-              const nextEffort = coerceEffortForModel(interview.reasoning, nextSupported, INTERVIEW_DEFAULT_EFFORT);
-              change({
-                ...protocol,
-                models: {
-                  ...protocol.models,
-                  interview: { provider, name: model, reasoning: nextEffort },
-                },
-              });
-            }}
-            onEffortChange={(effort) =>
-              change({
-                ...protocol,
-                models: {
-                  ...protocol.models,
-                  interview: { ...interview, reasoning: effort },
-                },
-              })
-            }
+            setting={interview}
+            fallbackEffort={INTERVIEW_DEFAULT_EFFORT}
+            onChange={(setting) => change({ ...protocol, models: { ...protocol.models, interview: setting } })}
           />
           <p>
             <Facts items={['Voice', protocol.voice]} />
@@ -218,10 +207,8 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
           options={LANGUAGE_CHOICES}
           onChange={(value) => demo.changeWorkspace('protocolLanguage', value)}
         />
-        <DirectTextBlocks
-          list="consent"
-          label="Consent clauses"
-          items={consent.clauses}
+        <ConsentClauses
+          clauses={consent.clauses}
           lang={LANGUAGE_TAGS[language]}
           onChange={(index, value) =>
             change({
@@ -266,42 +253,21 @@ export function DemoProtocolPlace({ demo }: { demo: DemoSession }) {
   );
 }
 
-function DirectTextBlocks({
-  list,
-  label,
-  items,
-  lang,
-  onChange,
-}: {
-  list: 'guide' | 'consent';
-  label: string;
-  items: readonly string[];
-  lang?: string;
+/** A consent page's clauses, edited in place; each language holds the same clauses, so their number is fixed here. */
+function ConsentClauses({ clauses, lang, onChange }: {
+  clauses: readonly string[];
+  lang: string;
   onChange: (index: number, text: string) => void;
 }) {
-  const consent = list === 'consent';
-
   return (
-    <ol data-demo-blocks={list} aria-label={label} className="max-w-measure space-y-4">
-      {items.map((text, index) => {
-        const fieldLabel = consent
-          ? `Consent clause ${index + 1}`
-          : index === 0
-            ? 'Opening question'
-            : `Follow-up ${index}`;
-        return (
-          <li key={index} data-index={index}>
-            <Field label={fieldLabel} htmlFor={`demo-${list}-${index}`} voice={consent ? 'words' : 'interface'}>
-              <textarea
-                rows={2}
-                lang={lang}
-                value={text}
-                onChange={(event) => onChange(index, event.target.value)}
-              />
-            </Field>
-          </li>
-        );
-      })}
+    <ol aria-label="Consent clauses" className="max-w-measure space-y-4">
+      {clauses.map((text, index) => (
+        <li key={index}>
+          <Field label={`Consent clause ${index + 1}`} htmlFor={`demo-consent-${index}`} voice="words">
+            <textarea rows={2} lang={lang} value={text} onChange={(event) => onChange(index, event.target.value)} />
+          </Field>
+        </li>
+      ))}
     </ol>
   );
 }

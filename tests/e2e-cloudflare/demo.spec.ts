@@ -1,25 +1,25 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { control, fixtureState } from './journey';
 
 test.use({ viewport: { width: 375, height: 812 } });
 
 type DemoWindow = Window & { demoStorageCalls?: string[] };
 
-test('both sides of the public demo stay keyless and reset on reload', async ({ page, request, baseURL }) => {
-  await control(request, 'reset');
-  const appOrigin = new URL(baseURL!).origin;
-  const apiRequests: string[] = [];
-  const externalRequests: string[] = [];
-  const routeRequests: string[] = [];
+type DemoTraffic = { api: string[]; external: string[]; route: string[] };
+
+/** Records every request the demo page makes that would leave component memory, and every Storage call. */
+async function recordDemoTraffic(page: Page, baseURL: string): Promise<DemoTraffic> {
+  const appOrigin = new URL(baseURL).origin;
+  const traffic: DemoTraffic = { api: [], external: [], route: [] };
   page.on('request', (sent) => {
     const url = new URL(sent.url());
     if (url.origin === appOrigin) {
-      if (/^\/(p\/)?api\//.test(url.pathname)) apiRequests.push(`${sent.method()} ${url.pathname}`);
+      if (/^\/(p\/)?api\//.test(url.pathname)) traffic.api.push(`${sent.method()} ${url.pathname}`);
       if (sent.headers().rsc === '1' || url.searchParams.has('_rsc') || (sent.isNavigationRequest() && url.pathname !== '/demo')) {
-        routeRequests.push(`${sent.method()} ${url.pathname}`);
+        traffic.route.push(`${sent.method()} ${url.pathname}`);
       }
     } else if (url.protocol === 'http:' || url.protocol === 'https:') {
-      externalRequests.push(`${sent.method()} ${url.origin}${url.pathname}`);
+      traffic.external.push(`${sent.method()} ${url.origin}${url.pathname}`);
     }
   });
   await page.addInitScript(() => {
@@ -36,6 +36,16 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
       });
     }
   });
+  return traffic;
+}
+
+async function fitsWidth(page: Page): Promise<boolean> {
+  return page.locator('main').evaluate((main) => main.scrollWidth <= main.clientWidth);
+}
+
+test('both sides of the public demo stay keyless and reset on reload', async ({ page, request, baseURL }) => {
+  await control(request, 'reset');
+  const traffic = await recordDemoTraffic(page, baseURL!);
 
   await page.goto('/demo');
   const studyNav = page.getByRole('navigation', { name: 'Study' });
@@ -156,7 +166,7 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   await expect(page.getByText('Supporting passages from 3 of 4 interviews')).toBeVisible();
   const matrix = page.getByRole('table', { name: 'Codes across interviews' });
   await expect(matrix.getByRole('row', { name: /Intent at save time/ }).getByRole('cell').last()).toHaveText('1');
-  expect(await page.locator('main').evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
+  expect(await fitsWidth(page)).toBe(true);
 
   await place('Files');
   await expect(page.getByLabel('transcripts.md preview')).toContainText('4f8a2c91');
@@ -187,9 +197,7 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   await expect(page.getByRole('radio', { name: 'Paper' })).toBeChecked();
   expect(await page.evaluate(() => localStorage.getItem('oi-theme'))).toBeNull();
 
-  expect(apiRequests).toEqual([]);
-  expect(externalRequests).toEqual([]);
-  expect(routeRequests).toEqual([]);
+  expect(traffic).toEqual({ api: [], external: [], route: [] });
   const state = await fixtureState(request);
   expect(state.inbound).toEqual([]);
   expect(state.calls).toEqual([]);
@@ -198,4 +206,52 @@ test('both sides of the public demo stay keyless and reset on reload', async ({ 
   // Positive control: the fixture sees an API call when the browser lane makes one.
   expect((await request.get('/api/health/ready')).status()).toBe(200);
   expect((await fixtureState(request)).inbound).toEqual(['GET /api/health/ready']);
+});
+
+test('a researcher opens a study, imports and reads a transcript, compares two readings, and asks across transcripts, in memory at 375 px', async ({ page, request, baseURL }) => {
+  await control(request, 'reset');
+  const traffic = await recordDemoTraffic(page, baseURL!);
+  await page.goto('/demo');
+  const studyNav = page.getByRole('navigation', { name: 'Study' });
+  const place = (name: string) => studyNav.getByRole('button', { name, exact: true }).click();
+
+  await page.getByTestId('demo-open-researcher').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeFocused();
+  expect(await fitsWidth(page)).toBe(true);
+
+  await place('Interviews');
+  await page.getByTestId('demo-import-sample').click();
+  await expect(page.getByText(/^Imported Interview 5/)).toBeFocused();
+  await page.getByRole('button', { name: /Interview 5 · English department chair/ }).click();
+  await page.getByRole('button', { name: 'Get pre-written reading' }).click();
+  await expect(page.getByRole('heading', { level: 3, name: 'One hallway needed shared habits, not one rule' })).toBeFocused();
+  await page.getByTestId('demo-compare-reading').click();
+  await expect(page.getByRole('heading', { level: 3, name: 'Compared with claude-sonnet-5-5' })).toBeFocused();
+  expect(await fitsWidth(page)).toBe(true);
+  await page.getByRole('button', { name: 't.4, trace in transcript' }).click();
+  const traced = page.getByTestId('demo-evidence-turn');
+  await expect(traced).toBeFocused();
+  await expect(traced.locator('.trace-draw')).toBeInViewport();
+  await page.getByRole('button', { name: 'Add to codebook', exact: true }).click();
+  await expect(page.getByText('Added “Department norm” to the codebook. Saved as version 2.')).toBeFocused();
+
+  await place('Analysis protocol');
+  await page.getByRole('button', { name: 'Change Analysis models', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Use the same model and thinking level for all analysis tasks' }).uncheck();
+  await expect(page.locator('#demo-analysis-explore-effort')).toBeVisible();
+  expect(await fitsWidth(page)).toBe(true);
+
+  await place('Analysis');
+  await page.getByText('Ask about whole transcripts', { exact: true }).click();
+  const question = 'How do teachers decide where generative AI stops in their classes?';
+  await page.getByRole('button', { name: question }).click();
+  await expect(page.getByRole('heading', { level: 3, name: question })).toBeFocused();
+  expect(await fitsWidth(page)).toBe(true);
+
+  await expect(page.locator('svg')).toHaveCount(0);
+  expect(await page.evaluate(() => (window as DemoWindow).demoStorageCalls)).toEqual([]);
+  expect(traffic).toEqual({ api: [], external: [], route: [] });
+  const state = await fixtureState(request);
+  expect(state.inbound).toEqual([]);
+  expect(state.calls).toEqual([]);
 });

@@ -81,6 +81,11 @@ export interface DemoStudy {
   interviews: readonly DemoInterview[];
 }
 
+/** An imported transcript waiting for its reading: the one kind of interview the demo can still read. */
+export function awaitsReading(interview: DemoInterview): boolean {
+  return interview.source === 'imported' && !interview.reading;
+}
+
 export function keptPassages(interview: DemoInterview) {
   return interview.passages.filter((passage) => passage.source === 'person' || passage.kept);
 }

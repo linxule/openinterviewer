@@ -1,5 +1,5 @@
 import {
-  DEFAULT_READING_META,
+  readingMetaFromModel,
   type DemoContrastingReading,
   type DemoEnding,
   type DemoInterview,
@@ -7,7 +7,7 @@ import {
   type GuideSource,
 } from './records';
 import { QUESTION_COUNT, type DemoChoice, type DemoScript } from './script';
-import type { DemoLanguage, DemoProtocol } from './study';
+import type { DemoLanguage, DemoModelSetting, DemoProtocol } from './study';
 
 /** A question as the interviewer asked it, with the guide question it came from (none for the closing message). */
 interface Asked {
@@ -86,8 +86,9 @@ export function inOwnWords(script: DemoScript, { path, turns }: DemoInterview): 
  * marks and the reading the script holds for its path. The script's reading
  * covers only answers the script wrote: when the interview ends early it says
  * so, and when the last answer is the visitor's own it rests on the first two.
+ * The reading is recorded under `readingModel`, the saved version's reading model.
  */
-export function keepRun(script: DemoScript, run: DemoRun, ending: DemoEnding): DemoInterview {
+export function keepRun(script: DemoScript, run: DemoRun, ending: DemoEnding, readingModel: DemoModelSetting): DemoInterview {
   const { name, number, reference } = script.participant;
   const interview: DemoInterview = {
     number,
@@ -125,7 +126,7 @@ export function keepRun(script: DemoScript, run: DemoRun, ending: DemoEnding): D
       hypothesis: complete ? branch.hypothesis : undefined,
       nuance: complete ? branch.nuance : undefined,
     },
-    readingMeta: DEFAULT_READING_META,
+    readingMeta: readingMetaFromModel(readingModel),
   };
 }
 
@@ -151,11 +152,11 @@ export function contrastingReadingFor(
 }
 
 /** The visitor's interview completed with the script's sample answers, for a researcher who skips the participant side. */
-export function sampleRun(script: DemoScript, language: DemoLanguage, guide: Guide): DemoInterview {
+export function sampleRun(script: DemoScript, language: DemoLanguage, guide: Guide, readingModel: DemoModelSetting): DemoInterview {
   const run = script.sample.reduce((current, id) => {
     const choice = runChoices(script, current).find((option) => option.id === id)!;
     return answerRun(script, current, choice, guide);
   }, startRun(script, language, guide));
-  return keepRun(script, run, 'concluded');
+  return keepRun(script, run, 'concluded', readingModel);
 }
 

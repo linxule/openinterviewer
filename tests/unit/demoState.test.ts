@@ -121,7 +121,7 @@ describe('demo v6.10 in-memory state', () => {
           const afterSecond = answerRun(script, afterFirst, second, script.protocol.topicGuide);
           for (const third of runChoices(script, afterSecond)) {
             const afterThird = answerRun(script, afterSecond, third, script.protocol.topicGuide);
-            const kept = keepRun(script, afterThird, 'concluded');
+            const kept = keepRun(script, afterThird, 'concluded', script.protocol.models.reading);
             const label = `${script.id} ${first.id}/${second.id}/${third.id}`;
             expect(kept.source, label).toBe('live');
             expect(kept.readingMeta, label).toEqual(DEFAULT_READING_META);
@@ -149,7 +149,7 @@ describe('demo v6.10 in-memory state', () => {
 
           // Own-words turn 6 must disable contrasting reading and never cite turn 6 in corpus Q&A.
           const ownRun = answerRun(script, afterSecond, ownAnswer('Custom participant words.'), script.protocol.topicGuide);
-          const ownKept = keepRun(script, ownRun, 'concluded');
+          const ownKept = keepRun(script, ownRun, 'concluded', script.protocol.models.reading);
           expect(inOwnWords(script, ownKept)).toBe(true);
           expect(contrastingReadingFor(script, ownKept)).toBeUndefined();
           for (const q of script.transcriptQuestions) {
@@ -161,7 +161,7 @@ describe('demo v6.10 in-memory state', () => {
           }
 
           // Early finish after 2 answers has no turn 6 and must disable contrasting reading.
-          const earlyKept = keepRun(script, afterSecond, 'finished');
+          const earlyKept = keepRun(script, afterSecond, 'finished', script.protocol.models.reading);
           expect(contrastingReadingFor(script, earlyKept)).toBeUndefined();
           for (const q of script.transcriptQuestions) {
             const citation = q.visitorCitation?.(earlyKept);
@@ -272,7 +272,7 @@ describe('demo v6.10 in-memory state', () => {
     });
     expect(result.current.study.interviews.map((item) => item.number)).toEqual([1, 2, 3, 4, 5]);
 
-    // Changing protocol.models.reading before running #5's reading captures the configured model & effort
+    // Saving a new reading model before running #5's reading captures the saved model & effort
     act(() => {
       result.current.changeProtocol({
         ...result.current.study.protocol,
@@ -281,6 +281,9 @@ describe('demo v6.10 in-memory state', () => {
           reading: { provider: 'claude', name: 'claude-opus-5-5', reasoning: 'high' },
         },
       });
+    });
+    act(() => {
+      result.current.saveVersion('analysis-protocol');
     });
     act(() => {
       result.current.runInterviewReading(5);
@@ -318,6 +321,32 @@ describe('demo v6.10 in-memory state', () => {
       model: 'claude-opus-5-5',
       effort: 'high',
     });
+  });
+
+  it('records a reading under the saved version’s reading model, never an unsaved draft', () => {
+    const { result } = renderHook(() => useDemo(vi.fn()));
+    act(() => {
+      result.current.openAsResearcher();
+    });
+    act(() => {
+      result.current.changeProtocol({
+        ...result.current.study.protocol,
+        models: {
+          ...result.current.study.protocol.models,
+          reading: { provider: 'claude', name: 'claude-opus-5-5', reasoning: 'high' },
+        },
+      });
+    });
+    act(() => {
+      result.current.importSampleTranscript();
+      result.current.loadSample();
+    });
+    act(() => {
+      result.current.runUnreadReadings();
+    });
+    const byNumber = (number: number) => result.current.study.interviews.find((item) => item.number === number)!;
+    expect(byNumber(4).readingMeta).toEqual(DEFAULT_READING_META);
+    expect(byNumber(5).readingMeta).toEqual(DEFAULT_READING_META);
   });
 
   it('reads unread imported transcripts via runUnreadReadings without touching early-finished live #4', () => {
@@ -564,7 +593,7 @@ describe('demo v6.10 in-memory state', () => {
       '4',
     ]);
 
-    // Set reading effort to xhigh, run reading on #5, then attach contrasting reading on #1 and #5
+    // Save reading effort as xhigh, run reading on #5, then attach contrasting reading on #1 and #5
     act(() => {
       result.current.changeProtocol({
         ...result.current.study.protocol,
@@ -573,6 +602,9 @@ describe('demo v6.10 in-memory state', () => {
           reading: { provider: 'gemini', name: 'gemini-4-hydrogen', reasoning: 'xhigh' },
         },
       });
+    });
+    act(() => {
+      result.current.saveVersion('analysis-protocol');
     });
     act(() => {
       result.current.runInterviewReading(5);

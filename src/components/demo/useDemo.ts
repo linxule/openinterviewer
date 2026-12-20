@@ -66,6 +66,8 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
   // The interview the visitor's answers became, once the study keeps it.
   const kept = study.interviews.find((interview) => interview.number === visitor);
   const guide = study.protocol.topicGuide;
+  // A reading runs under the saved version, never an unsaved draft.
+  const readingModel = study.savedProtocol.models.reading;
 
   function changeWorkspace<K extends keyof WorkspaceView>(key: K, value: WorkspaceView[K]) {
     setWorkspace((current) => ({ ...current, [key]: value }));
@@ -132,7 +134,7 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
     if (!run) return;
     const next = answerRun(script, run, choice, guide);
     if (next.exchanges.length === QUESTION_COUNT) {
-      record(keepRun(script, next, 'concluded'));
+      record(keepRun(script, next, 'concluded', readingModel));
       showParticipant('complete', 'kept-reading');
     } else {
       focusNext('choices');
@@ -142,7 +144,7 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
 
   function finishEarly() {
     if (!run) return;
-    record(keepRun(script, run, 'finished'));
+    record(keepRun(script, run, 'finished', readingModel));
     showParticipant('thank-you');
   }
 
@@ -159,7 +161,7 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
   }
 
   function loadSample() {
-    record(sampleRun(script, language, guide));
+    record(sampleRun(script, language, guide, readingModel));
     setParticipantView('complete');
     changeWorkspace('search', '');
     focusNext('participant-row');
@@ -194,7 +196,7 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
 
   function readImported(current: DemoStudy, predicate: (interview: DemoInterview) => boolean): DemoStudy {
     let changed = false;
-    const readingMeta = readingMetaFromModel(current.protocol.models.reading);
+    const readingMeta = readingMetaFromModel(current.savedProtocol.models.reading);
     const interviews = current.interviews.map((interview) => {
       if (
         !predicate(interview)

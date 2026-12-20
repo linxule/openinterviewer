@@ -483,6 +483,8 @@ describe('DemoSimulation', () => {
     click(/Interview 4 · Noor/);
     expect(screen.getByText(words, { normalizer: (text) => text })).toBeInTheDocument();
     expect(screen.queryByText('Suggested passage:')).not.toBeInTheDocument();
+    // No second reading is offered either: none was written for words the visitor typed.
+    expect(screen.queryByTestId('demo-compare-reading')).not.toBeInTheDocument();
   });
 
   it('compares the visitor’s interview with the others in Analysis in one click', () => {
