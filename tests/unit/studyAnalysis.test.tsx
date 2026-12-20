@@ -102,6 +102,8 @@ describe('6.0 Analysis place UI', () => {
     const codesRegion = await screen.findByRole('region', { name: 'Codes' });
 
     const openBtn = within(codesRegion).getByRole('button', { name: 'Add a code' });
+    const editProtocolLink = within(codesRegion).getByRole('link', { name: 'Edit analysis protocol' });
+    expect(editProtocolLink).toHaveAttribute('href', '/studies/study-classroom-spring/analysis-protocol#codebook');
     fireEvent.click(openBtn);
 
     const nameInput = within(codesRegion).getByLabelText('Code name');
@@ -196,6 +198,8 @@ describe('6.0 Analysis place UI', () => {
 
     fireEvent.click(within(comparisons).getByRole('button', { name: 'Create follow-up study' }));
     await within(comparisons).findByText(/Created follow-up study/);
+    const openFollowup = within(comparisons).getByRole('link', { name: 'Open follow-up study' });
+    expect(openFollowup.getAttribute('href')).toMatch(/^\/studies\/[^/]+\/interview-protocol$/);
 
     expect(controller.savedProtocols).toHaveLength(1);
     const saved = controller.savedProtocols[0];
@@ -221,6 +225,7 @@ describe('6.0 Analysis place UI', () => {
     await screen.findByRole('region', { name: 'Codes' });
 
     expect(screen.getByText(/You can read this project/)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Edit analysis protocol' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Add a code' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Add to codebook' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Keep' })).toBeNull();

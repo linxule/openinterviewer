@@ -15,15 +15,24 @@ export interface GroupableInterview {
   imported: boolean;
   /** The version it ran under; null for an imported or 5.x interview, which has none. */
   version: number | null;
+  /**
+   * When revision metadata is loaded, the study versions where `interviewChanged !== false`.
+   * Version cohorts cut only at these versions so analysis-only edits never manufacture fake interview cohorts.
+   */
+  interviewChangedRevisions?: ReadonlySet<number>;
   link: { id: string; label: string } | null;
 }
 
-export function groupableInterview(item: InterviewListItem): GroupableInterview {
+export function groupableInterview(
+  item: InterviewListItem,
+  interviewChangedRevisions?: ReadonlySet<number>,
+): GroupableInterview {
   return {
     id: item.id,
     number: item.number,
     imported: Boolean(item.imported),
     version: item.revision ?? null,
+    ...(interviewChangedRevisions !== undefined ? { interviewChangedRevisions } : {}),
     link: item.link ?? null,
   };
 }
@@ -34,13 +43,52 @@ export type Grouping =
   | { kind: 'version'; from: number }
   | { kind: 'link' };
 
-/** The versions these interviews can be cut at: each has an interview before it and one from it on. */
-export function versionCuts(interviews: readonly GroupableInterview[]): number[] {
-  const versions = new Set(interviews.flatMap((interview) => (interview.version === null ? [] : [interview.version])));
-  return [...versions].sort((a, b) => a - b).slice(1);
+export type InterviewChangedRevisions = ReadonlySet<number> | readonly number[];
+
+function resolveChangedVersions(
+  interviews: readonly GroupableInterview[],
+  interviewChangedRevisions?: InterviewChangedRevisions,
+): number[] | null {
+  const source =
+    interviewChangedRevisions
+    ?? interviews.find((interview) => interview.interviewChangedRevisions !== undefined)?.interviewChangedRevisions;
+  if (source === undefined) return null;
+  return [...new Set(source)].sort((a, b) => a - b);
 }
 
-function slices(grouping: Grouping, interviews: readonly GroupableInterview[]): ComparisonGroup[] {
+/**
+ * The versions these interviews can be cut at: each has an interview before it
+ * and one from it on, restricted to versions where `interviewChanged !== false`
+ * when revision metadata is available.
+ */
+export function versionCuts(
+  interviews: readonly GroupableInterview[],
+  interviewChangedRevisions?: InterviewChangedRevisions,
+): number[] {
+  const changed = resolveChangedVersions(interviews, interviewChangedRevisions);
+  if (changed === null) {
+    const versions = new Set(interviews.flatMap((interview) => (interview.version === null ? [] : [interview.version])));
+    return [...versions].sort((a, b) => a - b).slice(1);
+  }
+  const effectiveEpoch = (version: number): number => {
+    let best = 0;
+    for (const candidate of changed) {
+      if (candidate <= version) best = candidate;
+      else break;
+    }
+    return best;
+  };
+  const epochs = new Set(
+    interviews.flatMap((interview) => (interview.version === null ? [] : [effectiveEpoch(interview.version)])),
+  );
+  return [...epochs].sort((a, b) => a - b).slice(1);
+}
+
+function slices(
+  grouping: Grouping,
+  interviews: readonly GroupableInterview[],
+  interviewChangedRevisions?: InterviewChangedRevisions,
+): ComparisonGroup[] {
   const ids = (members: readonly GroupableInterview[]) => members.map((interview) => interview.id);
   if (grouping.kind === 'origin') {
     return [
@@ -50,7 +98,7 @@ function slices(grouping: Grouping, interviews: readonly GroupableInterview[]): 
   }
   if (grouping.kind === 'version') {
     const { from } = grouping;
-    if (!versionCuts(interviews).includes(from)) return [];
+    if (!versionCuts(interviews, interviewChangedRevisions).includes(from)) return [];
     const versioned = interviews.filter((interview): interview is GroupableInterview & { version: number } => interview.version !== null);
     return [
       { id: `before-${from}`, label: S.groups.beforeVersion(from), interviewIds: ids(versioned.filter((interview) => interview.version < from)) },
@@ -85,8 +133,12 @@ function slices(grouping: Grouping, interviews: readonly GroupableInterview[]): 
  * fewer than two or more than a comparison takes. An interview the way does
  * not place (an imported one has no version and no link) is in no group.
  */
-export function groupsOf(grouping: Grouping, interviews: readonly GroupableInterview[]): ComparisonGroup[] | null {
-  const groups = slices(grouping, interviews).filter((group) => group.interviewIds.length > 0);
+export function groupsOf(
+  grouping: Grouping,
+  interviews: readonly GroupableInterview[],
+  interviewChangedRevisions?: InterviewChangedRevisions,
+): ComparisonGroup[] | null {
+  const groups = slices(grouping, interviews, interviewChangedRevisions).filter((group) => group.interviewIds.length > 0);
   return groups.length >= MIN_COMPARISON_GROUPS && groups.length <= MAX_COMPARISON_GROUPS ? groups : null;
 }
 
@@ -99,8 +151,12 @@ export interface GroupedSelection {
   leftOut: number;
 }
 
-export function groupedSelection(grouping: Grouping | null, interviews: readonly GroupableInterview[]): GroupedSelection {
-  const groups = grouping ? groupsOf(grouping, interviews) : null;
+export function groupedSelection(
+  grouping: Grouping | null,
+  interviews: readonly GroupableInterview[],
+  interviewChangedRevisions?: InterviewChangedRevisions,
+): GroupedSelection {
+  const groups = grouping ? groupsOf(grouping, interviews, interviewChangedRevisions) : null;
   if (!groups) return { groups: null, interviewIds: interviews.map((interview) => interview.id), leftOut: 0 };
   const placed = new Set(groups.flatMap((group) => group.interviewIds));
   const interviewIds = interviews.filter((interview) => placed.has(interview.id)).map((interview) => interview.id);

@@ -968,7 +968,7 @@ export function ComparisonsSection({
                   {createdFollowup?.patternKey === followupKey ? (
                     <Outcome ref={createdRef}>
                       {S.comparisons.followupCreated(createdFollowup.name)}{' '}
-                      <TextLink href={`${studyHrefPrefix}/${createdFollowup.studyId}/protocol`}>
+                      <TextLink href={`${studyHrefPrefix}/${createdFollowup.studyId}/interview-protocol`}>
                         {S.comparisons.openFollowup}
                       </TextLink>
                     </Outcome>

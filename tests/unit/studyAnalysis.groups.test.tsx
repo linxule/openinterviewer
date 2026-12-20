@@ -92,6 +92,32 @@ describe('the ways a study’s interviews divide into groups', () => {
     });
   });
 
+  it('cuts only at versions where interviewChanged !== false when revision metadata is provided', () => {
+    const held = [
+      interview(1, { version: 1 }),
+      interview(2, { version: 2 }),
+      interview(3, { version: 3 }),
+      interview(4, { version: 4 }),
+    ];
+    // Versions 2 and 4 were analysis-only saves (interviewChanged === false); only 1 and 3 changed the interview protocol.
+    const interviewChanged = new Set([1, 3]);
+    expect(versionCuts(held, interviewChanged)).toEqual([3]);
+    expect(groupsOf({ kind: 'version', from: 2 }, held, interviewChanged)).toBeNull();
+    expect(groupedSelection({ kind: 'version', from: 3 }, held, interviewChanged)).toEqual({
+      groups: [
+        { id: 'before-3', label: 'Before version 3', interviewIds: ['int-1', 'int-2'] },
+        { id: 'from-3', label: 'From version 3', interviewIds: ['int-3', 'int-4'] },
+      ],
+      interviewIds: ['int-1', 'int-2', 'int-3', 'int-4'],
+      leftOut: 0,
+    });
+    // Even if no interview ran at v3 itself and wave 2 ran at v4 (after a codebook tweak), v3 still cuts wave 1 from wave 2.
+    const wave1AndWave2 = [interview(1, { version: 1 }), interview(2, { version: 4 })];
+    expect(versionCuts(wave1AndWave2, interviewChanged)).toEqual([3]);
+    // If only version 1 changed the interview protocol, codebook-only versions never manufacture a version cohort.
+    expect(versionCuts([interview(1, { version: 1 }), interview(2, { version: 2 })], new Set([1]))).toEqual([]);
+  });
+
   it('disambiguates duplicate participant link labels across distinct links', () => {
     const sameLabel = [
       interview(1, { version: 1, link: { id: 'a'.repeat(64), label: 'Link made 19 Dec 2026' } }),
@@ -292,6 +318,53 @@ describe('a comparison across groups and under a lens', () => {
       { id: 'before-3', label: 'Before version 3', interviewIds: ['int-3', 'int-12'] },
       { id: 'from-3', label: 'From version 3', interviewIds: ['int-28', 'int-41'] },
     ]);
+  });
+
+  it('filters AnalysisPlace version cohorts using listRevisions interviewChanged flags and falls back non-blockingly when unavailable', async () => {
+    renderAnalysis('mixed', 'owner', {
+      mutate: (dataset) => {
+        dataset.interviews.find((entry) => entry.item.id === 'int-3')!.item.revision = 1;
+        dataset.interviews.find((entry) => entry.item.id === 'int-12')!.item.revision = 2;
+        dataset.interviews.find((entry) => entry.item.id === 'int-28')!.item.revision = 3;
+        dataset.interviews.find((entry) => entry.item.id === 'int-41')!.item.revision = 4;
+      },
+      wrapPort: (base) => ({
+        ...base,
+        async listRevisions() {
+          return {
+            status: 'revisions',
+            revisions: [
+              { revision: 4, createdAt: 4, createdBy: { by: 'person-ana' }, interviews: 1, inProgress: 0, interviewChanged: false, consentChanged: false },
+              { revision: 3, createdAt: 3, createdBy: { by: 'person-ana' }, interviews: 1, inProgress: 0, interviewChanged: true, consentChanged: false },
+              { revision: 2, createdAt: 2, createdBy: { by: 'person-ana' }, interviews: 1, inProgress: 0, interviewChanged: false, consentChanged: false },
+              { revision: 1, createdAt: 1, createdBy: { by: 'person-ana' }, interviews: 1, inProgress: 0, interviewChanged: true, consentChanged: true },
+            ],
+            people: [],
+          };
+        },
+      }),
+    });
+    const comparisons = await region('Comparisons');
+    openComposer(comparisons);
+    fireEvent.click(within(comparisons).getByRole('radio', { name: 'Version' }));
+    // Only version 3 changed the interview protocol (versions 2 and 4 were codebook saves), so no selector is needed and it cuts cleanly at 3.
+    expect(within(comparisons).queryByLabelText('From version')).toBeNull();
+    expect(comparisons.textContent).toContain('Before version 3: 2 interviews · From version 3: 2 interviews');
+  });
+
+  it('loads AnalysisPlace cleanly when listRevisions is unavailable', async () => {
+    renderAnalysis('mixed', 'owner', {
+      wrapPort: (base) => ({
+        ...base,
+        async listRevisions() {
+          return { status: 'unavailable' };
+        },
+      }),
+    });
+    const comparisons = await region('Comparisons');
+    openComposer(comparisons);
+    fireEvent.click(within(comparisons).getByRole('radio', { name: 'Version' }));
+    expect(comparisons.textContent).toContain('Before version 3: 2 interviews · From version 3: 2 interviews');
   });
 
   it('reads only what the lens’s model read or a person stands behind, and names that model as the readings to use', async () => {
