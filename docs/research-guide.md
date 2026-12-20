@@ -34,34 +34,36 @@ The researcher header includes a Paper and Night theme switch. Participant pages
 
 ## Create a study and navigate its 6 places
 
-Inside a project, select New study to open a short setup page. Enter the study name, pick a study color, add an optional research question, and choose where to start:
+Inside a project, select New study to open a short setup page. Enter the study name, choose the project (when you can edit 2 or more projects), pick a study color, and add an optional research question. Then select one of the 3 starting actions to create version 1 and open that place at once:
 
+- Design interview protocol (the default Enter action) opens Interview protocol (`/studies/<id>/interview-protocol`) to compose your guide and live AI interviewer settings
 - Import transcripts opens Interviews (`/studies/<id>/interviews?import=1`) with the transcript importer ready for offline `.docx`, `.vtt`, `.srt`, `.md`, `.txt`, `.json`, or `.jsonl` files
-- Design interview protocol opens Interview protocol (`/studies/<id>/interview-protocol`) to compose your guide and live AI interviewer settings
-- Design analysis protocol opens Analysis protocol (`/studies/<id>/analysis-protocol`) to set reading focus, codes, and analysis models
+- Design analysis protocol opens Analysis protocol (`/studies/<id>/analysis-protocol`) to set reading focus, codes, and analysis models and thinking levels
 
 New studies start paused with zero participant links so nothing accepts live participants until you open collection.
 
 Every study header links to 6 places:
 
-- Overview (`/studies/<id>`) for study framing, collection status, participant links, live summaries of your protocols and interviews, and study memos
-- Interview protocol (`/studies/<id>/interview-protocol`) for the interview guide, prototype stimulus, live AI interviewer, consent and thank-you pages, voice options, and standalone interview protocol Markdown download
-- Interviews (`/studies/<id>/interviews`) for numbered interviews, transcript import, reading readiness status, batch reading requests, search, and individual transcript pages
-- Analysis protocol (`/studies/<id>/analysis-protocol`) for reading focus, output language, codebook authoring, analysis models, single-interview test readings, and standalone analysis protocol Markdown download
-- Analysis (`/studies/<id>/analysis`) for marked passages across interviews, the code-by-interview matrix, cross-interview comparisons, and whole-transcript questions
+- Overview (`/studies/<id>`) for study framing, collection status, participant links, one-click links into `#guide`, `#interviewer`, `#codebook`, `#models`, and `/interviews?import=1`, separate unread and failed reading counts, and study memos
+- Interview protocol (`/studies/<id>/interview-protocol`) for the interview guide, prototype stimulus, live AI interviewer model and thinking level, consent and thank-you pages, voice options, and standalone interview protocol Markdown download
+- Interviews (`/studies/<id>/interviews`) for numbered interviews, transcript import, separate ready, running, unread, and failed reading counts, batch reading requests, search, and individual transcript pages
+- Analysis protocol (`/studies/<id>/analysis-protocol`) for reading focus, output language, direct codebook authoring, shared or per-task analysis models and thinking levels, single-interview test readings, and standalone analysis protocol Markdown download
+- Analysis (`/studies/<id>/analysis`) for cross-interview comparisons, whole-transcript questions, marked passages across interviews, and the code-by-interview matrix
 - Files (`/studies/<id>/files`) for the full study ZIP archive, standalone interview and analysis protocol Markdown downloads, CSV and JSON exports, deduplicated consent pages, and study deletion
 
-You can edit study framing (name, color, research question, description, and topic areas) directly on Overview. You can also save protocols before your installation holds an API key for the chosen provider; participant links and rehearsals wait until that provider key is ready.
+You can edit study framing (name, color, research question, description, and topic areas) directly on Overview. You can also save protocols and any model or official thinking level before your installation holds an API key for the chosen provider; participant links and rehearsals wait until that provider key is ready.
 
 ## Design the interview protocol
 
-Interview protocol lays out 5 progressive stages on one continuous sheet. On a new guide, Stage 1 opens first and Continue steps cleanly down the sheet while settling finished stages into short summaries. On a configured study, stages start settled so you can open any stage in one click or jump directly by `#guide`, `#stimulus`, `#interviewer`, `#consent`, or `#voice`:
+Interview protocol lays out 5 progressive stages on one continuous sheet. Only one stage is open at a time, and every field inside an open stage is directly editable in place without nested Change or Done buttons. Pressing Escape settles the active stage while marking unsaved edits as Changed, and selecting Save writes the new version and collapses open stages automatically. You can open any stage in one click or jump directly by `#guide`, `#stimulus`, `#interviewer`, `#consent`, or `#voice`:
 
-- Stage 1 (Interview guide) holds ordered openings, questions, aspects, profile fields, closings, and planned probes, with a live protocol preview beside the editor and a bulk paste option that splits lines in source order without rewording
+- Stage 1 (Interview guide) holds directly editable openings, questions, aspects, background fields, closings, and planned probes, with one-click block buttons that insert new questions before any closing block, a live protocol preview beside the editor, and a bulk paste option that splits lines in source order without rewording
 - Stage 2 (Prototype or stimulus) pairs an uploaded single-file HTML prototype (up to 1 MiB in an isolated `srcdoc` sandbox) or an external `https:` address with the interview, including optional HTML interaction milestones (`observeInteractions`) and privacy-redacted single-turn participant pointing snapshots
-- Stage 3 (Live AI interviewer) configures interviewer instruction blocks (starting from one concise default block or templates such as planned probes, concrete incidents, prototype observation, or 5.x question craft), the conversation model (`models.interview`), interviewer reasoning (`low` or `medium`), and an inline rehearsal trigger
-- Stage 4 (Participant consent and ending) manages study languages, consent blocks, the thank-you page, and optional researcher contact details beside live participant page previews on paper
+- Stage 3 (Live AI interviewer) configures directly editable interviewer instruction blocks, the conversation model and official API thinking level (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`, defaulting to `low`), and an inline rehearsal trigger
+- Stage 4 (Participant consent and ending) manages one-click translation additions, directly editable page labels, accept buttons, consent clauses, the thank-you page, and optional researcher contact details beside live participant page previews on paper
 - Stage 5 (Voice and unfinished interviews) sets participant voice input, spoken interviewer questions, and whether unfinished sessions (`lapsed`, `ended-by-researcher`, or `link-revoked`) are kept or discarded
+
+When you open Interview protocol or Analysis protocol in a live workspace, OpenInterviewer queries each configured provider's `/models` endpoint through your Cloudflare AI Gateway (cached for 15 minutes) to populate available models and their supported thinking levels. When a provider is unconfigured or offline, the selector falls back to each provider SDK's supported thinking levels and still accepts any custom model identifier.
 
 Select Download protocol (.md) in the Interview protocol header at any time to download `<study>-interview-protocol.md` for an ethics submission or methods appendix. If your study only holds imported human transcripts and uses default live settings, the exported interview protocol omits unused live AI interviewer sections automatically.
 
@@ -113,7 +115,7 @@ Owners and editors can add human-conducted or field transcripts in 3 ways:
 - run `node scripts/transcribe-import.mjs <path...>` on your computer to diarize local audio or convert transcript folders with your own Google Gemini or OpenAI key, push batches over `/mcp` (`--import`), and optionally queue readings (`--request-reading`)
 - call `oi.interviews.importBatch` over `/mcp` from Claude Code or Codex (up to 50 interviews per request within 2 MiB)
 
-When one or more interviews in Interviews have `No reading yet`, owners and editors see `Get readings for N unread interviews` (`Get reading for 1 unread interview` for a single interview) above the list. Selecting it requests readings one by one using the study's reading model, shows live progress (`Requesting k of N…`), updates each row to `Reading running`, and stops cleanly if the installation reaches an AI request limit.
+When one or more interviews in Interviews have `No reading yet`, owners and editors see `Get readings for N unread interviews` (`Get reading for 1 unread interview` for a single interview) above the list alongside separate counts of ready, running, unread, and failed readings. Failed or interrupted readings are reported separately as `failed` rather than lumped into `unread`, so batch reading requests run only on unread interviews. Selecting the batch action requests readings one by one using the study's reading model and thinking level, shows live progress (`Requesting k of N…`), updates each row to `Reading running`, and stops cleanly if the installation reaches an AI request limit.
 
 Inside an individual interview page, you can:
 
@@ -125,24 +127,24 @@ If a provider connection drops after a reading starts, the run settles as needin
 
 ## Design the analysis protocol and test a reading
 
-Analysis protocol (`/studies/<id>/analysis-protocol`) organizes how models read and compare transcripts across 3 progressive stages on one sheet:
+Analysis protocol (`/studies/<id>/analysis-protocol`) organizes how models read and compare transcripts across 3 progressive stages on one sheet, with direct inline editing, Escape to settle, Changed markers on unsaved settled stages, and automatic stage collapse on Save:
 
 - Stage 1 (Reading focus and language) sets the instructions given to single-interview readings and the language used for reading and comparison summaries (quotations always stay in the participant's language)
-- Stage 2 (Codebook) lets you add, edit, define, reorder, and remove codes, paste starter codes one per line (`Label — optional definition` or `Label: optional definition`), and promote model-proposed codes discovered in existing readings into the codebook in one click
-- Stage 3 (Analysis models) chooses one model for all analysis tasks or separate models for `reading`, `crossCase` comparisons, and `explore` transcript questions across Google Gemini, Anthropic Claude, OpenAI, and OpenRouter
+- Stage 2 (Codebook) lets you type code names and optional definitions directly in place, add a new code in one click or by pressing Enter, reorder or remove codes on the focused row, paste starter codes one per line (`Label — optional definition` or `Label: optional definition`), and promote model-proposed codes discovered in existing readings into the codebook in one click
+- Stage 3 (Analysis models) uses one shared model and official API thinking level (`none` through `max`, defaulting to `medium`) across all analysis tasks by default, or expands when unchecked so you can choose separate models and thinking levels for `reading`, `crossCase` comparisons, and `explore` transcript questions across Google Gemini, Anthropic Claude, OpenAI, and OpenRouter
 
-When the study already holds at least one interview, editors see a live test reading companion beside the stages. Pick an interview and run a test reading (saving any unsaved analysis protocol changes first) to inspect the resulting summary and suggested passages right beside your focus and codebook.
+When the study already holds at least one interview, editors see a live test reading companion beside the stages showing the configured reading model and thinking level. Pick an interview and select Run test reading (or Save and run test reading when your draft has unsaved changes) to inspect the resulting summary and suggested passages right beside your focus and codebook.
 
-Select Download protocol (.md) in the Analysis protocol header to download `<study>-analysis-protocol.md` with your research question, reading focus, analysis models, and codebook definitions.
+Select Download protocol (.md) in the Analysis protocol header to download `<study>-analysis-protocol.md` with your research question, reading focus, per-task analysis models and thinking levels, and codebook definitions.
 
 ## Compare interviews, ask questions, and write memos
 
-In Analysis (`/studies/<id>/analysis`), you work across interviews:
+In Analysis (`/studies/<id>/analysis`), the Across interviews switch sits near the top of the page so you can move directly between Compare marked passages and Ask about whole transcripts without scrolling past a long codebook:
 
 - once 2 models have read interviews in the study, `Readings shown` pins the passages list, the code-by-interview matrix, and new comparisons to one reading model while keeping human-marked and researcher-kept passages visible
+- Comparisons run cross-interview synthesis over effective passages, with one-click contrasting model and thinking-level selection, group segmentation by Origin (Conducted here versus Imported), Version (cutting only across versions where the interview protocol changed), or Participant link (when 2 to 8 links exist), and a follow-up study draft action beside each finding
+- Ask about whole transcripts answers questions directly across up to 100 selected raw transcripts using your configured `explore` model and thinking level, with located turn citations (including recording timestamps on timed imports) and optional group segmentation
 - Codes and passages display active codes, marked and suggested passages across interviews, a link to edit the full codebook in Analysis protocol, fast in-place code additions, and the computed code-by-interview matrix
-- Comparisons run cross-interview synthesis over effective passages, with optional contrasting model selection, group segmentation by Origin (Conducted here versus Imported), Version (cutting only across versions where the interview protocol changed), or Participant link (when 2 to 8 links exist), and a follow-up study draft action beside each finding
-- Ask about whole transcripts answers questions directly across up to 100 selected raw transcripts with located turn citations (including recording timestamps on timed imports) and optional group segmentation
 - Memos attach dated researcher notes to the study, an interview, a passage, a code, or a comparison finding
 
 ## Download your files and delete a study

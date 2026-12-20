@@ -57,16 +57,34 @@ describe('the Overview place', () => {
     expect(screen.getByText('3 in progress (2 on version 5, 1 on version 4).')).toBeInTheDocument();
     expect(screen.getByText(/saved by Ana Silva/)).toBeInTheDocument();
 
-    expect(within(modules()).getByText(/3 guide items/)).toBeInTheDocument();
+    expect(within(modules()).getByRole('link', { name: '3 guide items' })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/interview-protocol#guide`,
+    );
     expect(within(modules()).getByText(/Live interviewer configured/)).toBeInTheDocument();
+    expect(within(modules()).getByRole('link', { name: /claude-.*\(Low thinking\)/ })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/interview-protocol#interviewer`,
+    );
     expect(within(modules()).getByRole('link', { name: 'Edit interview protocol' })).toHaveAttribute(
       'href',
       `/studies/${STUDY_ID}/interview-protocol`,
     );
+    expect(within(modules()).getByRole('link', { name: 'Import transcripts' })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/interviews?import=1`,
+    );
     expect(within(modules()).getByText(/36 readings ready/)).toBeInTheDocument();
     expect(within(modules()).getByText(/1 reading running/)).toBeInTheDocument();
     expect(within(modules()).getByText(/4 unread/)).toBeInTheDocument();
-    expect(within(modules()).getByText(/3 codes/)).toBeInTheDocument();
+    expect(within(modules()).getByRole('link', { name: '3 codes' })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/analysis-protocol#codebook`,
+    );
+    expect(within(modules()).getByRole('link', { name: /claude-.*\(Medium thinking\)/ })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/analysis-protocol#models`,
+    );
     expect(within(modules()).getByText(/No comparisons yet/)).toBeInTheDocument();
     expect(within(modules()).getByRole('link', { name: 'Edit analysis protocol' })).toHaveAttribute(
       'href',
@@ -94,7 +112,7 @@ describe('the Overview place', () => {
     expect(within(links()).getByText('No participant link yet.')).toBeInTheDocument();
     expect(within(modules()).getByRole('link', { name: 'Write interview guide' })).toHaveAttribute(
       'href',
-      `/studies/${STUDY_ID}/interview-protocol`,
+      `/studies/${STUDY_ID}/interview-protocol#guide`,
     );
     expect(within(modules()).getByRole('link', { name: 'Import transcripts' })).toHaveAttribute(
       'href',
@@ -102,7 +120,7 @@ describe('the Overview place', () => {
     );
     expect(within(modules()).getByRole('link', { name: 'Set up analysis protocol' })).toHaveAttribute(
       'href',
-      `/studies/${STUDY_ID}/analysis-protocol`,
+      `/studies/${STUDY_ID}/analysis-protocol#codebook`,
     );
     expect(screen.queryByRole('list', { name: 'Latest interviews' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'End all interviews now' })).not.toBeInTheDocument();
@@ -145,9 +163,18 @@ describe('the Overview place', () => {
     fireEvent.click(within(framing()).getByRole('radio', { name: picked.label }));
     expect(frameRoot()).toHaveAttribute('data-ground', picked.value);
 
-    // Cancelling reverts the live colour preview and returns focus to Edit.
+    // Pressing Escape settles the stage with a Changed dirty indicator while preserving the draft; Cancel discards cleanly.
+    fireEvent.keyDown(within(framing()).getByRole('textbox', { name: 'Study name' }), { key: 'Escape' });
+    expect(framing()).toHaveAttribute('data-stage', 'settled');
+    expect(within(framing()).getByText('Changed')).toBeInTheDocument();
+    await waitFor(() => expect(within(framing()).getByRole('button', { name: 'Edit Study framing' })).toHaveFocus());
+    fireEvent.click(within(framing()).getByRole('button', { name: 'Edit Study framing' }));
+    expect(within(framing()).getByRole('textbox', { name: 'Study name' })).toHaveValue('Classroom AI, autumn');
+
+    // Cancelling reverts the live colour preview, clears Changed, and returns focus to Edit.
     fireEvent.click(within(framing()).getByRole('button', { name: 'Cancel' }));
     expect(frameRoot()).toHaveAttribute('data-ground', initialGround!);
+    expect(within(framing()).queryByText('Changed')).not.toBeInTheDocument();
     await waitFor(() => expect(within(framing()).getByRole('button', { name: 'Edit Study framing' })).toHaveFocus());
 
     // Re-open, edit all framing fields including topics, and save.
@@ -178,6 +205,8 @@ describe('the Overview place', () => {
 
     const outcome = await screen.findByText('Study framing saved.');
     await waitFor(() => expect(outcome).toHaveFocus());
+    expect(framing()).toHaveAttribute('data-stage', 'settled');
+    expect(within(framing()).queryByText('Changed')).not.toBeInTheDocument();
     expect(shellRefreshed).toHaveBeenCalledTimes(1);
     expect(frameRoot()).toHaveAttribute('data-ground', picked.value);
     expect(screen.getAllByText('Classroom AI, autumn').length).toBeGreaterThan(0);
@@ -432,6 +461,51 @@ describe('the Overview place', () => {
     });
     render(<Opened study={mixed} as="owner" />);
     expect(await screen.findByText('24 interviews: 14 complete, 1 imported, 9 ending unknown.')).toBeInTheDocument();
+  });
+
+  it('reports failed readings separately from unread readings and shows distinct per-job thinking levels when configured', async () => {
+    const start = fixtureStudy('day1', NOW).start;
+    const baseRev = start.revisions[0];
+    const study = memoryStudy({
+      ...start,
+      revisions: [
+        {
+          ...baseRev,
+          protocol: {
+            ...baseRev.protocol,
+            conversationReasoning: 'high',
+            models: {
+              interview: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' },
+              reading: { provider: 'claude', model: 'claude-sonnet-4-6', effort: 'medium' },
+              crossCase: { provider: 'claude', model: 'claude-opus-4-6', effort: 'xhigh' },
+              explore: { provider: 'gemini', model: 'gemini-4-hydrogen', effort: 'low' },
+            },
+          },
+        },
+      ],
+      interviews: [
+        { id: 'i-1', studyId: STUDY_ID, number: 1, ended: { sessionDigest: 'd1', how: 'concluded', at: NOW - 3000 }, completedAt: NOW - 3000, readingStatus: 'ready' },
+        { id: 'i-2', studyId: STUDY_ID, number: 2, ended: { sessionDigest: 'd2', how: 'concluded', at: NOW - 2000 }, completedAt: NOW - 2000, readingStatus: 'failed' },
+        { id: 'i-3', studyId: STUDY_ID, number: 3, ended: { sessionDigest: 'd3', how: 'concluded', at: NOW - 1000 }, completedAt: NOW - 1000, readingStatus: 'failed' },
+        { id: 'i-4', studyId: STUDY_ID, number: 4, ended: { sessionDigest: 'd4', how: 'concluded', at: NOW }, completedAt: NOW, readingStatus: 'none' },
+      ],
+    });
+    render(<Opened study={study} as="owner" />);
+    await screen.findByRole('region', { name: 'Participant links' });
+
+    expect(within(modules()).getByText(/1 reading ready/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/1 unread/)).toBeInTheDocument();
+    expect(within(modules()).getByText(/2 failed/)).toBeInTheDocument();
+
+    expect(within(modules()).getByRole('link', { name: 'gpt-6.2-sol (High thinking)' })).toHaveAttribute(
+      'href',
+      `/studies/${STUDY_ID}/interview-protocol#interviewer`,
+    );
+    expect(
+      within(modules()).getByRole('link', {
+        name: /Reading claude-sonnet-4-6 \(Medium\), Comparison claude-opus-4-6 \(XHigh\), Explore gemini-4-hydrogen \(Low\)/,
+      }),
+    ).toHaveAttribute('href', `/studies/${STUDY_ID}/analysis-protocol#models`);
   });
 
   it('names each version’s outcome before ending all interviews, then reports what the store actually ended', async () => {

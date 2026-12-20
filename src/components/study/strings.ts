@@ -88,6 +88,7 @@ export const S = {
 
   modules: {
     label: 'Study progress',
+    thinking: (level: string) => `${level} thinking`,
     interviewProtocol: {
       title: 'Interview protocol',
       guide: (n: number) => (n === 0 ? 'No guide items yet' : count(n, 'guide item', 'guide items')),
@@ -108,6 +109,7 @@ export const S = {
       readingsReady: (ready: number) => (ready === 0 ? 'No readings yet' : `${count(ready, 'reading', 'readings')} ready`),
       readingsRunning: (running: number) => `${count(running, 'reading', 'readings')} running`,
       readingsUnread: (unread: number) => `${unread} unread`,
+      readingsFailed: (failed: number) => `${failed} failed`,
       import: 'Import transcripts',
       open: 'Open interviews',
     },
@@ -116,6 +118,9 @@ export const S = {
       codes: (n: number) => (n === 0 ? 'No codes yet' : count(n, 'code', 'codes')),
       comparisons: (n: number) => (n === 0 ? 'No comparisons yet' : count(n, 'comparison', 'comparisons')),
       running: (n: number) => `${count(n, 'comparison', 'comparisons')} running`,
+      readingJob: 'Reading',
+      comparisonJob: 'Comparison',
+      exploreJob: 'Explore',
       setupProtocol: 'Set up analysis protocol',
       editProtocol: 'Edit analysis protocol',
       readProtocol: 'Read analysis protocol',

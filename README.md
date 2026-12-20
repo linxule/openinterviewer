@@ -14,16 +14,17 @@ To test the full app on your computer without accounts or API keys, [run OpenInt
 
 With OpenInterviewer, you can:
 
-- create a study in seconds and start right away with importing transcripts, designing the interview protocol, or designing the analysis protocol
-- compose the interview protocol in 5 progressive stages on one sheet, covering the guide, prototype stimulus, live AI interviewer, consent and thank-you pages, and voice settings
+- create a study in one click by entering a name and choosing Design interview protocol, Import transcripts, or Design analysis protocol
+- compose the interview protocol in 5 progressive stages on one sheet with direct inline editing, covering the guide, prototype stimulus, live AI interviewer, consent and thank-you pages, and voice settings
+- choose models and official API thinking levels (`none` through `max`, discovered live from each configured provider's `/models` endpoint through Cloudflare AI Gateway) for interviewing, readings, comparisons, and transcript questions
 - preview the live protocol Markdown beside the guide and the participant consent page on paper in up to 6 languages (English, Chinese, French, Japanese, Korean, and Spanish)
 - rehearse an unsaved interview draft in your browser without recording an interview
 - pair a sandboxed HTML prototype or external `https:` address with an interview, including optional interaction milestones and privacy-redacted single-turn visual snapshots
 - let participants type or speak answers and optionally hear questions spoken aloud while the server saves each turn before calling the model
 - let participants finish from the first turn, resume in the same browser, or leave and delete their answers at once
 - import one or many human-conducted transcripts (`.vtt`, `.srt`, `.md`, `.txt`, `.docx`, `.json`, and `.jsonl`) in Interviews, over `/mcp`, or from local audio and folders with `scripts/transcribe-import.mjs`
-- check reading readiness across Interviews and queue readings in batch for all unread interviews with one action
-- compose the analysis protocol on one sheet with reading focus, a full codebook editor with starter-code paste and proposed-code promotion, analysis model choices, and a single-interview test reading panel
+- track ready, running, unread, and failed readings separately across Overview and Interviews, and queue readings in batch for all unread interviews in one click
+- compose the analysis protocol on one sheet with reading focus, direct inline codebook editing with starter-code paste and proposed-code promotion, shared or per-task analysis models and thinking levels, and a single-interview test reading panel
 - mark and code passages by hand, attach memos, compare readings across contrasting models, and run cross-interview comparisons or whole-transcript questions across study groups
 - work in projects with teammates as Owner, Can edit, or Can read through Cloudflare Access email sign-in, saving interview and analysis protocol slices without overwriting each other
 - connect Claude Code or Codex to `/mcp` to create studies, save scoped protocol slices, batch-import transcripts, upload HTML stimuli, rehearse drafts, and read exports
@@ -36,7 +37,7 @@ When you run a study:
 - you write the consent clauses yourself and preview the exact consent page participants read
 - interview and analysis requests go through your Cloudflare AI Gateway with logging and caching turned off
 - studies, turns, passages, readings, comparisons, and memos stay in one SQLite Durable Object in your Cloudflare account
-- each turn, reading, and comparison records the provider, requested model, and served model for your methods section
+- each turn, reading, and comparison records the provider, requested model and thinking level, and served model for your methods section
 
 Read [what happens to participants' data in the research guide](docs/research-guide.md#what-happens-to-participants-data) for storage jurisdictions, provider retention flags, and voice options.
 

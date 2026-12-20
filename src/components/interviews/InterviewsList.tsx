@@ -5,6 +5,7 @@ import {
   Button,
   Empty,
   ENDING_WORDS,
+  Facts,
   InlineLink,
   Outcome,
   Register,
@@ -226,10 +227,23 @@ export function InterviewsList({
   };
 
   const interviews = loaded.status === 'interviews' ? loaded.interviews : null;
-  const unreadInterviews = useMemo(
-    () => (interviews ? interviews.filter((interview) => interview.readingStatus === 'none') : []),
-    [interviews],
-  );
+  const readingSummary = useMemo(() => {
+    const unread: InterviewListItem[] = [];
+    let ready = 0;
+    let running = 0;
+    let failed = 0;
+    let hasStatus = false;
+    for (const interview of interviews ?? []) {
+      if (interview.readingStatus === undefined) continue;
+      hasStatus = true;
+      if (interview.readingStatus === 'none') unread.push(interview);
+      else if (interview.readingStatus === 'ready') ready += 1;
+      else if (interview.readingStatus === 'running') running += 1;
+      else if (interview.readingStatus === 'failed') failed += 1;
+    }
+    return { unread, ready, running, failed, hasStatus };
+  }, [interviews]);
+  const unreadInterviews = readingSummary.unread;
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -443,7 +457,21 @@ export function InterviewsList({
                     </Outcome>
                   ) : null}
                   <div className="mt-6 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-                    <p className="font-sans text-meta text-ink-500">{S.list.count(interviews.length)}</p>
+                    <p>
+                      <Facts
+                        items={[
+                          S.list.count(interviews.length),
+                          ...(readingSummary.hasStatus
+                            ? [
+                                readingSummary.ready > 0 ? S.list.readyCount(readingSummary.ready) : null,
+                                readingSummary.running > 0 ? S.list.runningCount(readingSummary.running) : null,
+                                unreadInterviews.length > 0 ? S.list.unreadCount(unreadInterviews.length) : null,
+                                readingSummary.failed > 0 ? S.list.failedCount(readingSummary.failed) : null,
+                              ]
+                            : []),
+                        ]}
+                      />
+                    </p>
                     {showBatchReadings ? (
                       <Button
                         type="button"

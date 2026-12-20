@@ -57,6 +57,10 @@ export const S = {
       failed: 'Reading failed',
       none: 'No reading yet',
     },
+    readyCount: (ready: number) => `${plural(ready, 'reading', 'readings')} ready`,
+    runningCount: (running: number) => `${plural(running, 'reading', 'readings')} running`,
+    unreadCount: (unread: number) => `${unread} unread`,
+    failedCount: (failed: number) => `${failed} failed`,
     getUnreadReadings: (count: number) =>
       count === 1 ? 'Get reading for 1 unread interview' : `Get readings for ${count} unread interviews`,
     requestingReadings: (current: number, total: number) => `Requesting ${current} of ${total}…`,

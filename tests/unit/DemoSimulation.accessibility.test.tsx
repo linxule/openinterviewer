@@ -223,17 +223,19 @@ describe('DemoSimulation', () => {
     // Stage 1 (Interview guide) starts open; Continue advances through Stage 2 to Stage 3 with synchronous heading focus.
     click('Continue');
     expect(screen.getByRole('heading', { level: 2, name: /Live AI interviewer/ })).toHaveFocus();
+    fireEvent.change(screen.getByLabelText('Thinking'), { target: { value: 'high' } });
+    expect(screen.getByLabelText('Thinking')).toHaveValue('high');
     click('Continue');
     expect(screen.getByRole('heading', { level: 2, name: /Participant consent and ending/ })).toHaveFocus();
+    expect(within(document.getElementById('demo-interviewer')!).getByText('Changed')).toBeInTheDocument();
 
     const preview = screen.getByRole('region', { name: 'What a participant reads' });
     select('简体中文');
     expect(preview).toHaveTextContent('我同意，开始访谈');
     select('English');
 
-    click(/block 1 of 3,\s*this study asks/i);
+    // Direct inline editing without row Change/Done buttons.
     const clause = screen.getByRole('textbox', { name: 'Consent clause 1' });
-    expect(clause).toHaveFocus();
     const newClause = 'We are studying how people find a saved article again.';
     fireEvent.change(clause, { target: { value: newClause } });
     expect(preview).toHaveTextContent(newClause);
@@ -241,6 +243,8 @@ describe('DemoSimulation', () => {
     expect(container.querySelector('[data-study]')).toHaveAttribute('data-ground', 'cobalt');
     click('Save');
     expect(screen.getByText('Saved as version 2. Anyone opening the participant link now will see this version.')).toHaveFocus();
+    expect(document.getElementById('demo-consent-editor')).toHaveAttribute('data-stage', 'settled');
+    expect(within(document.getElementById('demo-interviewer')!).queryByText('Changed')).not.toBeInTheDocument();
 
     switchSide('participant');
     expect(screen.getByText(newClause)).toBeInTheDocument();
@@ -249,10 +253,11 @@ describe('DemoSimulation', () => {
     choose('project');
     switchSide('researcher');
     expect(screen.getByRole('heading', { level: 1, name: 'Interview protocol' })).toHaveFocus();
+    click('Change Participant consent and ending');
     fireEvent.change(screen.getByRole('textbox', { name: 'Thank-you text' }), { target: { value: 'Thanks for sharing your reading habits.' } });
     click('Change Interview guide');
     expect(screen.getByRole('heading', { level: 2, name: /Interview guide/ })).toHaveFocus();
-    click(/block 3 of 3,\s*what would help you decide/i);
+    expect(within(document.getElementById('demo-consent-editor')!).getByText('Changed')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Follow-up 2' }), { target: { value: 'What would help you open it next week?' } });
     place('Overview');
     expect(screen.getByText('Version 2')).toBeInTheDocument();
@@ -288,9 +293,18 @@ describe('DemoSimulation', () => {
     });
     click('Continue');
     expect(screen.getByRole('heading', { level: 2, name: /Codebook/ })).toHaveFocus();
-    fireEvent.change(screen.getByRole('textbox', { name: 'New code' }), { target: { value: 'Reading cue' } });
-    click('Add code');
-    expect(screen.getByText('Added “Reading cue” to the codebook.')).toHaveFocus();
+    expect(within(document.getElementById('demo-reading-focus')!).getByText('Changed')).toBeInTheDocument();
+    click('+ Add code');
+    const newCodeInput = screen.getByRole('textbox', { name: 'Code 7' });
+    expect(newCodeInput).toHaveFocus();
+    fireEvent.change(newCodeInput, { target: { value: 'Reading cue' } });
+    click('Continue');
+    expect(screen.getByRole('heading', { level: 2, name: /Analysis models/ })).toHaveFocus();
+    fireEvent.change(screen.getByLabelText('Thinking'), { target: { value: 'xhigh' } });
+    expect(screen.getByLabelText('Thinking')).toHaveValue('xhigh');
+    click('Save');
+    expect(screen.getByText('Saved as version 2.')).toHaveFocus();
+    expect(document.getElementById('demo-analysis-models')).toHaveAttribute('data-stage', 'settled');
 
     place('Interviews');
     const search = screen.getByRole('searchbox', { name: 'Search interviews' });
@@ -342,6 +356,7 @@ describe('DemoSimulation', () => {
       'Pay attention to what made an article feel like work to reopen.',
     );
     expect(screen.getByLabelText('analysis-protocol.md preview')).toHaveTextContent('**Reading cue**');
+    expect(screen.getByLabelText('analysis-protocol.md preview')).toHaveTextContent('xhigh reasoning');
     select('passages.csv');
     expect(screen.getByLabelText('passages.csv preview')).toHaveTextContent(/4f8a2c91.*Intent at save time/);
     select('interviews.csv');
@@ -422,7 +437,6 @@ describe('DemoSimulation', () => {
     // The record keeps the guide question as it read when the question was asked; a later edit does not rewrite it.
     switchSide('researcher');
     place('Interview protocol');
-    click(/block 2 of 3,\s*what happened when it met your students/i);
     fireEvent.change(screen.getByRole('textbox', { name: 'Follow-up 1' }), { target: { value: 'What did your students make of it?' } });
     switchSide('participant');
     expect(within(kept()).getByTestId('demo-kept-turn-3')).toHaveTextContent('Guide question 2: What happened when it met your students?');

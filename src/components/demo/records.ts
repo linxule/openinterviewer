@@ -42,6 +42,7 @@ export interface DemoInterview {
 
 export interface DemoStudy {
   protocol: DemoProtocol;
+  savedProtocol: DemoProtocol;
   version: { number: number; at: number };
   collecting: boolean;
   links: { added: number; showingLatest: boolean };

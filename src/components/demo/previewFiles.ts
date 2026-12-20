@@ -61,7 +61,7 @@ export function previewFile(file: DemoFile, { id, researcher, branches }: DemoSc
         '## Live AI interviewer',
         [
           `- Languages: ${languages}`,
-          `- Interviewer model: ${protocol.models.interview.name}`,
+          `- Interviewer model: ${protocol.models.interview.provider}:${protocol.models.interview.name}`,
           `- Interviewer reasoning: ${protocol.models.interview.reasoning}`,
           `- Voice input: ${protocol.voice.toLowerCase()}`,
         ].join('\n'),
@@ -70,12 +70,14 @@ export function previewFile(file: DemoFile, { id, researcher, branches }: DemoSc
       ].join('\n\n') + '\n';
     }
     case 'analysis-protocol.md': {
+      const activeCodes = protocol.codebook.map((label) => label.trim()).filter((label) => label.length > 0);
       const codes =
-        protocol.codebook.length === 0
+        activeCodes.length === 0
           ? 'No codes in this version.'
-          : protocol.codebook
+          : activeCodes
               .map((label) => `- **${escapeMarkdownInline(label)}** (added by ${escapeMarkdownInline(researcher)})`)
               .join('\n');
+      const analysisModel = `${protocol.models.readingAndComparison.provider}:${protocol.models.readingAndComparison.name}`;
       return [
         `# ${escapeMarkdownInline(protocol.name)} — analysis protocol`,
         [
@@ -92,9 +94,9 @@ export function previewFile(file: DemoFile, { id, researcher, branches }: DemoSc
         ].join('\n'),
         '## Analysis models',
         [
-          `- Reading model: ${protocol.models.readingAndComparison.name} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
-          `- Comparison model: ${protocol.models.readingAndComparison.name} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
-          `- Explore model: ${protocol.models.readingAndComparison.name} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
+          `- Reading model: ${analysisModel} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
+          `- Comparison model: ${analysisModel} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
+          `- Explore model: ${analysisModel} (${protocol.models.readingAndComparison.reasoning} reasoning)`,
         ].join('\n'),
         '## Codebook',
         codes,

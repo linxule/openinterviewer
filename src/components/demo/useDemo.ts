@@ -10,7 +10,6 @@ import type { DemoLanguage, DemoProtocol } from './study';
 export type DemoSide = 'participant' | 'researcher';
 export type ParticipantView = 'choose' | 'consent' | 'interview' | 'complete' | 'thank-you' | 'deleted';
 export type DemoFocus = 'heading' | 'choices' | 'kept-reading' | 'file-visitor' | 'participant-row' | 'evidence';
-export type DemoBlockList = 'consent' | 'guide';
 export type DemoInterviewStage = 'guide' | 'interviewer' | 'consent';
 export type DemoAnalysisStage = 'focus' | 'codebook' | 'models';
 
@@ -20,14 +19,13 @@ interface WorkspaceView {
   protocolLanguage: DemoLanguage;
   interviewStage: DemoInterviewStage | null;
   analysisStage: DemoAnalysisStage | null;
-  editor: { list: DemoBlockList; index: number } | null;
-  codeDraft: string;
   memoDrafts: Record<number, string | undefined>;
 }
 
 // Each study as the demo opens it: one object per script, so an untouched study is the same object and nothing needs resetting.
 const INITIAL_STUDIES = new Map<DemoScript, DemoStudy>(DEMO_SCRIPTS.map((script) => [script, {
   protocol: script.protocol,
+  savedProtocol: script.protocol,
   version: { number: 1, at: script.date },
   collecting: true,
   links: { added: 0, showingLatest: false },
@@ -42,8 +40,6 @@ const INITIAL_WORKSPACE: WorkspaceView = {
   protocolLanguage: DEFAULT_LANGUAGE,
   interviewStage: 'guide',
   analysisStage: 'focus',
-  editor: null,
-  codeDraft: '',
   memoDrafts: {},
 };
 
@@ -188,9 +184,18 @@ export function useDemo(focusNext: (to: DemoFocus) => void) {
     setStudy((current) => ({ ...current, protocol }));
   }
 
-  function saveVersion() {
+  function saveVersion(place?: 'interview-protocol' | 'analysis-protocol') {
     const at = Date.now();
-    setStudy((current) => ({ ...current, version: { number: current.version.number + 1, at } }));
+    setStudy((current) => ({
+      ...current,
+      savedProtocol: current.protocol,
+      version: { number: current.version.number + 1, at },
+    }));
+    if (place === 'interview-protocol') {
+      changeWorkspace('interviewStage', null);
+    } else if (place === 'analysis-protocol') {
+      changeWorkspace('analysisStage', null);
+    }
   }
 
   function toggleCollection() {

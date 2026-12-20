@@ -253,7 +253,7 @@ describe('a new study', () => {
     expect(await ports.studies.listStudies({ projectId: 'teachers-and-ai' })).toEqual({ status: 'studies', studies: [] });
 
     fireEvent.change(screen.getByRole('textbox', { name: 'Study name' }), { target: { value: 'Marking with AI' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create study' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Design interview protocol' }));
     await vi.waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
 
     const [createdId, destinationPath] = onSaved.mock.calls[0] as [string, string];

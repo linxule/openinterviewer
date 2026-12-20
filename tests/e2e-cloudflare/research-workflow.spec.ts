@@ -38,7 +38,11 @@ test.beforeEach(async ({ request }) => {
 });
 
 test('participant finishes before reading runs; background reading completes after tab close; researcher retries a failed reading, runs comparison & transcript ask, exports and deletes', async ({ page, browser, request }) => {
-  const { studyUrl, studyId } = await createStudy(page, `Workflow study ${Date.now()}`, { codeLabel: 'Context note' });
+  const { studyUrl, studyId } = await createStudy(page, `Workflow study ${Date.now()}`, {
+    interviewEffort: 'high',
+    codeLabel: 'Context note',
+    analysisEffort: 'xhigh',
+  });
   const linkPath = await generateLink(page, studyId);
 
   // Hold reading so completion of the participant's conversation never waits on queued reading.
@@ -56,12 +60,26 @@ test('participant finishes before reading runs; background reading completes aft
   await expect.poll(() => count(request, 'reading'), { timeout: 60_000 }).toBe(2);
   expect((await fixtureState(request)).pendingReadingFailures).toBe(0);
 
-  // Overview shows 2 complete interviews; Interviews lists both and searches participant words.
+  // Overview shows 2 complete interviews with separate ready vs failed counts (never lumping failed into unread).
   await page.goto(studyUrl);
   await expect(page.getByText('2 interviews, all complete.', { exact: true })).toBeVisible();
+  const studyProgress = page.getByRole('region', { name: 'Study progress', exact: true });
+  await expect(studyProgress.getByText(/1 reading ready/)).toBeVisible();
+  await expect(studyProgress.getByText(/1 failed/)).toBeVisible();
+  await expect(studyProgress.getByText(/unread/)).toHaveCount(0);
+  await expect(studyProgress.getByRole('link', { name: /High thinking/ })).toHaveAttribute(
+    'href',
+    `/studies/${studyId}/interview-protocol#interviewer`,
+  );
+  await expect(studyProgress.getByRole('link', { name: /XHigh thinking/ })).toHaveAttribute(
+    'href',
+    `/studies/${studyId}/analysis-protocol#models`,
+  );
   await page.getByRole('link', { name: 'Interviews', exact: true }).click();
   await expect(page.getByRole('link', { name: /Interview 1/ })).toBeVisible();
   await expect(page.getByRole('link', { name: /Interview 2/ })).toBeVisible();
+  await expect(page.getByText(/1 failed/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /Get reading/ })).toHaveCount(0);
   await expectNoHorizontalScrollAt375(page);
 
   // Interview 1 has its completed reading and suggested passage.
@@ -102,22 +120,24 @@ test('participant finishes before reading runs; background reading completes aft
   expect(manifest.counts).toMatchObject({ interviews: 2, readings: 2, comparisons: 1 });
   expect(await zip.file('transcripts.md')!.async('string')).toContain(ANSWER);
   expect(await zip.file('readings.csv')!.async('string')).toContain(INSIGHT);
-  expect(await zip.file('interview-protocol/version-2.md')!.async('string')).toContain('— interview protocol');
-  expect(await zip.file('analysis-protocol/version-2.md')!.async('string')).toContain('**Context note**');
+  expect(await zip.file('interview-protocol/version-3.md')!.async('string')).toContain('— interview protocol');
+  expect(await zip.file('analysis-protocol/version-3.md')!.async('string')).toContain('**Context note**');
 
   const ipDownloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download interview protocol (.md)', exact: true }).click();
   const interviewProtocolMd = await readFile((await (await ipDownloaded).path())!, 'utf8');
   expect(interviewProtocolMd).toContain('— interview protocol');
   expect(interviewProtocolMd).toContain('How do people resume research after a break?');
+  expect(interviewProtocolMd).toContain('high');
 
   const apDownloaded = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download analysis protocol (.md)', exact: true }).click();
   const analysisProtocolMd = await readFile((await (await apDownloaded).path())!, 'utf8');
   expect(analysisProtocolMd).toContain('— analysis protocol');
   expect(analysisProtocolMd).toContain('**Context note**');
+  expect(analysisProtocolMd).toContain('xhigh');
 
-  // Codebook edit in Analysis protocol bumped version 2 without changing consent, so Consent pages lists only version 1.
+  // Interview effort and codebook edits bumped versions 2 and 3 without changing consent, so Consent pages lists only version 1.
   const consentRegion = page.getByRole('region', { name: 'Consent pages', exact: true });
   await expect(consentRegion.getByText('1 saved version.', { exact: true })).toBeVisible();
 
