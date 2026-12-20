@@ -56,7 +56,11 @@ import {
 import type { InterviewListItem } from '@/lib/storage/methods';
 import type { AIProviderType } from '@/types';
 import { S, type AnalysisJob } from './strings';
-import { TestReadingAside, type LoadedInterviewReadings } from './TestReadingAside';
+import {
+  TestReadingAside,
+  type EnsureSavedForTestResult,
+  type LoadedInterviewReadings,
+} from './TestReadingAside';
 
 export const ANALYSIS_JOBS: readonly AnalysisJob[] = ['reading', 'crossCase', 'explore'];
 export type StageId = 'focus' | 'codebook' | 'models';
@@ -67,8 +71,17 @@ export interface AnalysisDraftKey {
   baseRevision: number;
 }
 
+export interface StoredAnalysisDraft {
+  slice: AnalysisProtocolSlice;
+  at: number;
+  baseSlice?: AnalysisProtocolSlice;
+}
+
+const analysisDraftPrefix = (personId: string, studyId: string): string =>
+  `oi:analysis-protocol:${personId}:${studyId}:`;
+
 export function analysisDraftStorageKey({ personId, studyId, baseRevision }: AnalysisDraftKey): string {
-  return `oi:analysis-protocol:${personId}:${studyId}:${baseRevision}`;
+  return `${analysisDraftPrefix(personId, studyId)}${baseRevision}`;
 }
 
 function tabStorage(): Storage | null {
@@ -86,37 +99,108 @@ function isStoredAnalysisSlice(value: unknown): value is AnalysisProtocolSlice {
   return ANALYSIS_JOBS.every((job) => isProviderType(candidate.models[job].provider));
 }
 
+function cloneAnalysisSlice(slice: AnalysisProtocolSlice): AnalysisProtocolSlice {
+  return {
+    reading: {
+      focus: slice.reading.focus,
+      language: slice.reading.language,
+      codebook: slice.reading.codebook.map((code) => ({
+        id: code.id,
+        label: code.label,
+        ...(code.definition !== undefined ? { definition: code.definition } : {}),
+        addedBy: code.addedBy,
+      })),
+    },
+    models: {
+      reading: { ...slice.models.reading },
+      crossCase: { ...slice.models.crossCase },
+      explore: { ...slice.models.explore },
+    },
+  };
+}
+
+function parseStoredAnalysisDraft(rawJson: string | null): StoredAnalysisDraft | null {
+  const raw = JSON.parse(rawJson ?? 'null') as unknown;
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { slice, baseSlice, at } = raw as { slice?: unknown; baseSlice?: unknown; at?: unknown };
+  if (typeof at !== 'number' || !isStoredAnalysisSlice(slice)) return null;
+  return {
+    slice: cloneAnalysisSlice(slice),
+    at,
+    ...(isStoredAnalysisSlice(baseSlice) ? { baseSlice: cloneAnalysisSlice(baseSlice) } : {}),
+  };
+}
+
 export function readAnalysisDraft(
   storage: Storage | null,
   key: AnalysisDraftKey,
-): { slice: AnalysisProtocolSlice; at: number } | null {
+): StoredAnalysisDraft | null {
   try {
-    const raw = JSON.parse(storage?.getItem(analysisDraftStorageKey(key)) ?? 'null') as unknown;
-    if (typeof raw !== 'object' || raw === null) return null;
-    const { slice, at } = raw as { slice?: unknown; at?: unknown };
-    if (typeof at !== 'number' || !isStoredAnalysisSlice(slice)) return null;
-    return {
-      slice: {
-        reading: {
-          focus: slice.reading.focus,
-          language: slice.reading.language,
-          codebook: slice.reading.codebook.map((code) => ({
-            id: code.id,
-            label: code.label,
-            ...(code.definition !== undefined ? { definition: code.definition } : {}),
-            addedBy: code.addedBy,
-          })),
-        },
-        models: {
-          reading: { ...slice.models.reading },
-          crossCase: { ...slice.models.crossCase },
-          explore: { ...slice.models.explore },
-        },
-      },
-      at,
-    };
+    return parseStoredAnalysisDraft(storage?.getItem(analysisDraftStorageKey(key)) ?? null);
   } catch {
     return null;
+  }
+}
+
+export function readLatestAnalysisDraft(
+  storage: Storage | null,
+  personId: string,
+  studyId: string,
+): (StoredAnalysisDraft & { baseRevision: number }) | null {
+  if (!storage) return null;
+  try {
+    const prefix = analysisDraftPrefix(personId, studyId);
+    let best: (StoredAnalysisDraft & { baseRevision: number }) | null = null;
+    for (let i = 0; i < storage.length; i += 1) {
+      const storageKey = storage.key(i);
+      if (!storageKey || !storageKey.startsWith(prefix)) continue;
+      const suffix = storageKey.slice(prefix.length);
+      if (!/^[1-9]\d{0,8}$/.test(suffix)) continue;
+      const baseRevision = Number(suffix);
+      let parsed: StoredAnalysisDraft | null = null;
+      try {
+        parsed = parseStoredAnalysisDraft(storage.getItem(storageKey));
+      } catch {
+        parsed = null;
+      }
+      if (!parsed) continue;
+      if (
+        !best
+        || parsed.at > best.at
+        || (parsed.at === best.at && baseRevision > best.baseRevision)
+      ) {
+        best = { ...parsed, baseRevision };
+      }
+    }
+    return best;
+  } catch {
+    return null;
+  }
+}
+
+export function clearSavedAnalysisDrafts(
+  storage: Storage | null,
+  personId: string,
+  studyId: string,
+  keepBaseRevision?: number,
+): void {
+  if (!storage) return;
+  try {
+    const prefix = analysisDraftPrefix(personId, studyId);
+    const toRemove: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const storageKey = storage.key(i);
+      if (!storageKey || !storageKey.startsWith(prefix)) continue;
+      const suffix = storageKey.slice(prefix.length);
+      if (!/^[1-9]\d{0,8}$/.test(suffix)) continue;
+      if (keepBaseRevision !== undefined && Number(suffix) === keepBaseRevision) continue;
+      toRemove.push(storageKey);
+    }
+    for (const storageKey of toRemove) {
+      storage.removeItem(storageKey);
+    }
+  } catch {
+    // Nothing further needed if sessionStorage is unavailable.
   }
 }
 
@@ -125,10 +209,17 @@ export function writeAnalysisDraft(
   key: AnalysisDraftKey,
   slice: AnalysisProtocolSlice,
   at: number,
+  baseSlice?: AnalysisProtocolSlice,
 ): boolean {
   if (!storage) return false;
   try {
-    storage.setItem(analysisDraftStorageKey(key), JSON.stringify({ slice, at }));
+    storage.setItem(
+      analysisDraftStorageKey(key),
+      JSON.stringify(baseSlice !== undefined ? { slice, baseSlice, at } : { slice, at }),
+    );
+    if (key.baseRevision > 0) {
+      clearSavedAnalysisDrafts(storage, key.personId, key.studyId, key.baseRevision);
+    }
     return true;
   } catch {
     clearAnalysisDraft(storage, key);
@@ -296,6 +387,7 @@ function AnalysisProtocolScreen({
     slice: extractAnalysisProtocol(found.current.protocol),
     current: found.current,
   }));
+  const latestServerCurrentRef = useRef<StudyRevision>(found.current);
 
   const [draft, setDraft] = useState<AnalysisProtocolSlice>(() => extractAnalysisProtocol(found.current.protocol));
   const draftRef = useRef(draft);
@@ -344,6 +436,7 @@ function AnalysisProtocolScreen({
   const busyRef = useRef(false);
   const requestSeq = useRef(0);
   const restoredFor = useRef<string | null>(null);
+  const skipNextPersistClearRef = useRef(false);
 
   const focusStage = useFocusNext<StageId>((stage) => stageHeadingRefs.current[stage]);
   const focusProblemTarget = useFocusNext<
@@ -395,36 +488,121 @@ function AnalysisProtocolScreen({
     return () => window.removeEventListener('hashchange', handleHashChange);
   }, [openAndFocusStage]);
 
-  const draftKey = useMemo<AnalysisDraftKey>(
-    () => ({ personId: person.id, studyId, baseRevision: base.revision }),
-    [base.revision, person.id, studyId],
-  );
-  const dirty = !sameAnalysisProtocol(draft, base.slice);
+  const {
+    current: baseCurrent,
+    protocol: baseProtocol,
+    revision: baseRevision,
+    slice: baseSlice,
+  } = base;
+  const { current: foundCurrent, people: foundPeople } = found;
 
-  // Restore this tab's working draft once for `(personId, studyId, baseRevision)`.
+  const draftKey = useMemo<AnalysisDraftKey>(
+    () => ({ personId: person.id, studyId, baseRevision }),
+    [baseRevision, person.id, studyId],
+  );
+  const dirty = !sameAnalysisProtocol(draft, baseSlice);
+
+  // Restore this tab's working draft once for `(personId, studyId, baseRevision)`,
+  // rebasing seamlessly when an orthogonal slice (such as Overview framing) bumped the revision.
   useEffect(() => {
     if (!canEdit) return;
     const tag = `${draftKey.personId}:${draftKey.studyId}:${draftKey.baseRevision}`;
     if (restoredFor.current === tag) return;
     restoredFor.current = tag;
-    const stored = readAnalysisDraft(storage, draftKey);
-    if (stored && !sameAnalysisProtocol(stored.slice, base.slice)) {
-      setDraft(stored.slice);
-      setKept(true);
-      setNotice({ kind: 'restored', at: stored.at });
+    const exact = readAnalysisDraft(storage, draftKey);
+    if (exact) {
+      if (!sameAnalysisProtocol(exact.slice, baseSlice)) {
+        skipNextPersistClearRef.current = true;
+        setDraft(exact.slice);
+        setKept(true);
+        setNotice({ kind: 'restored', at: exact.at });
+      }
+      return;
     }
-  }, [base.slice, canEdit, draftKey, storage]);
+
+    const prior = readLatestAnalysisDraft(storage, person.id, studyId);
+    if (!prior || prior.baseRevision === baseRevision || !prior.baseSlice) return;
+
+    if (sameAnalysisProtocol(prior.baseSlice, baseSlice)) {
+      clearSavedAnalysisDrafts(storage, person.id, studyId);
+      if (!sameAnalysisProtocol(prior.slice, baseSlice)) {
+        skipNextPersistClearRef.current = true;
+        const storedOk = writeAnalysisDraft(storage, draftKey, prior.slice, prior.at, baseSlice);
+        setDraft(prior.slice);
+        setKept(storedOk);
+        setNotice({ kind: 'restored', at: prior.at });
+      }
+      return;
+    }
+
+    // The analysis slice itself changed while away: keep the draft against its original baseSlice so Save surfaces the diff.
+    if (!sameAnalysisProtocol(prior.slice, prior.baseSlice)) {
+      restoredFor.current = `${person.id}:${studyId}:${prior.baseRevision}`;
+      skipNextPersistClearRef.current = true;
+      const pinnedProtocol = applyAnalysisProtocol(baseProtocol, prior.baseSlice);
+      setBase({
+        revision: prior.baseRevision,
+        protocol: pinnedProtocol,
+        slice: prior.baseSlice,
+        current: baseCurrent,
+      });
+      setDraft(prior.slice);
+      setKept(true);
+      setNotice({ kind: 'restored', at: prior.at });
+    } else {
+      clearSavedAnalysisDrafts(storage, person.id, studyId);
+    }
+  }, [baseCurrent, baseProtocol, baseRevision, baseSlice, canEdit, draftKey, person.id, storage, studyId]);
+
+  // If StudyProvider finishes an async refresh from an orthogonal place (e.g. Overview framing save) while mounted,
+  // rebase non-analysis fields onto the new revision without losing edits.
+  useEffect(() => {
+    latestServerCurrentRef.current = foundCurrent;
+    if (busyRef.current || foundCurrent.revision <= baseRevision) return;
+    const incomingSlice = extractAnalysisProtocol(foundCurrent.protocol);
+    if (!sameAnalysisProtocol(incomingSlice, baseSlice)) return;
+    restoredFor.current = `${person.id}:${studyId}:${foundCurrent.revision}`;
+    setPeople((prev) => withPeople(prev, foundPeople));
+    setBase({
+      revision: foundCurrent.revision,
+      protocol: foundCurrent.protocol,
+      slice: incomingSlice,
+      current: foundCurrent,
+    });
+    if (canEdit) {
+      if (!sameAnalysisProtocol(draftRef.current, incomingSlice)) {
+        setKept(
+          writeAnalysisDraft(
+            storage,
+            { personId: person.id, studyId, baseRevision: foundCurrent.revision },
+            draftRef.current,
+            Date.now(),
+            incomingSlice,
+          ),
+        );
+      } else {
+        clearSavedAnalysisDrafts(storage, person.id, studyId);
+        setKept(null);
+      }
+    }
+  }, [baseRevision, baseSlice, canEdit, foundCurrent, foundPeople, person.id, storage, studyId]);
 
   // Persist dirty draft into scoped sessionStorage; clear once clean.
   useEffect(() => {
-    if (!canEdit || restoredFor.current === null) return;
+    const tag = `${draftKey.personId}:${draftKey.studyId}:${draftKey.baseRevision}`;
+    if (!canEdit || restoredFor.current !== tag) return;
+    if (skipNextPersistClearRef.current && !dirty) {
+      skipNextPersistClearRef.current = false;
+      return;
+    }
+    skipNextPersistClearRef.current = false;
     if (dirty) {
-      setKept(writeAnalysisDraft(storage, draftKey, draft, Date.now()));
+      setKept(writeAnalysisDraft(storage, draftKey, draft, Date.now(), baseSlice));
     } else {
       clearAnalysisDraft(storage, draftKey);
       setKept(null);
     }
-  }, [canEdit, dirty, draft, draftKey, storage]);
+  }, [baseSlice, canEdit, dirty, draft, draftKey, storage]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -582,7 +760,21 @@ function AnalysisProtocolScreen({
     draftEditSeq.current += 1;
     attemptRef.current = null;
     clearAnalysisDraft(storage, draftKey);
-    setDraft(base.slice);
+    clearSavedAnalysisDrafts(storage, person.id, studyId);
+    const serverCurrent = latestServerCurrentRef.current;
+    if (serverCurrent.revision > base.revision) {
+      const serverSlice = extractAnalysisProtocol(serverCurrent.protocol);
+      restoredFor.current = `${person.id}:${studyId}:${serverCurrent.revision}`;
+      setBase({
+        revision: serverCurrent.revision,
+        protocol: serverCurrent.protocol,
+        slice: serverSlice,
+        current: serverCurrent,
+      });
+      setDraft(serverSlice);
+    } else {
+      setDraft(base.slice);
+    }
     setNotice(null);
     setKept(null);
     setActiveCodeIndex(null);
@@ -598,7 +790,11 @@ function AnalysisProtocolScreen({
     preserveDraftIfEditedAfter?: number,
     silentOutcome = false,
   ) => {
+    if (nextCurrent.revision >= latestServerCurrentRef.current.revision) {
+      latestServerCurrentRef.current = nextCurrent;
+    }
     clearAnalysisDraft(storage, draftKey);
+    clearSavedAnalysisDrafts(storage, person.id, studyId);
     if (alsoClearRevision !== undefined && alsoClearRevision !== draftKey.baseRevision) {
       clearAnalysisDraft(storage, {
         personId: person.id,
@@ -628,6 +824,7 @@ function AnalysisProtocolScreen({
             { personId: person.id, studyId, baseRevision: revisionNumber },
             draftRef.current,
             Date.now(),
+            nextSlice,
           ),
         );
       } else {
@@ -647,15 +844,15 @@ function AnalysisProtocolScreen({
     expectedBase: AnalysisProtocolSlice = base.slice,
     expectedRevisionForCleanup: number = base.revision,
     silentOutcome = false,
-  ): Promise<boolean> => {
-    if (busyRef.current) return false;
+  ): Promise<number | null> => {
+    if (busyRef.current) return null;
     const editSeqAtStart = draftEditSeq.current;
     const candidateSlice = draftRef.current;
     const merged = applyAnalysisProtocol(base.protocol, candidateSlice);
     const checked = validateProtocol(merged);
     if (!checked.ok) {
       setNotice({ kind: 'refused', problems: checked.problems });
-      return false;
+      return null;
     }
 
     const validatedSlice = extractAnalysisProtocol(checked.protocol);
@@ -687,32 +884,46 @@ function AnalysisProtocolScreen({
         analysis: validatedSlice,
         idempotencyKey: attemptRef.current.key,
       });
-      if (requestSeq.current !== seq) return false;
+      if (requestSeq.current !== seq) return null;
 
       if (reply.status === 'saved') {
         attemptRef.current = null;
+        if (reply.current.revision >= latestServerCurrentRef.current.revision) {
+          latestServerCurrentRef.current = reply.current;
+        }
+        const exactRevision = reply.current.revision === reply.revision;
+        const committedCurrent: StudyRevision = exactRevision
+          ? reply.current
+          : {
+              studyId,
+              revision: reply.revision,
+              createdAt: Date.now(),
+              createdBy: { by: person.id },
+              protocol: applyAnalysisProtocol(reply.current.protocol, validatedSlice),
+            };
         commitSaved(
           reply.revision,
-          reply.current,
-          reply.people,
+          committedCurrent,
+          exactRevision ? reply.people : [person],
           expectedRevisionForCleanup,
           editSeqAtStart,
           silentOutcome,
         );
-        return true;
+        return reply.revision;
       }
 
       if (reply.status === 'stale') {
+        latestServerCurrentRef.current = reply.current;
         setPeople((prev) => withPeople(prev, reply.people));
         setNotice({ kind: 'stale', current: reply.current, people: reply.people });
-        return false;
+        return null;
       }
 
       if (reply.status === 'key-reused') {
         attemptRef.current = null;
       }
       setNotice({ kind: 'reply', status: reply.status });
-      return false;
+      return null;
     } finally {
       if (requestSeq.current === seq) {
         busyRef.current = false;
@@ -736,6 +947,7 @@ function AnalysisProtocolScreen({
         return;
       }
       const { current, people: namedPeople } = reply;
+      latestServerCurrentRef.current = current;
       const currentSlice = extractAnalysisProtocol(current.protocol);
       if (current.revision === base.revision && sameAnalysisProtocol(currentSlice, base.slice)) {
         setNotice({ kind: 'not-saved' });
@@ -752,12 +964,28 @@ function AnalysisProtocolScreen({
       }
       if (sameAnalysisProtocol(currentSlice, base.slice)) {
         // Orthogonal slice advanced revision while analysis slice is still at base!
+        clearAnalysisDraft(storage, draftKey);
+        clearSavedAnalysisDrafts(storage, person.id, studyId);
+        restoredFor.current = `${person.id}:${studyId}:${current.revision}`;
         setBase({
           revision: current.revision,
           protocol: current.protocol,
           slice: currentSlice,
           current,
         });
+        if (!sameAnalysisProtocol(draftRef.current, currentSlice)) {
+          setKept(
+            writeAnalysisDraft(
+              storage,
+              { personId: person.id, studyId, baseRevision: current.revision },
+              draftRef.current,
+              Date.now(),
+              currentSlice,
+            ),
+          );
+        } else {
+          setKept(null);
+        }
         setNotice({ kind: 'not-saved' });
         return;
       }
@@ -777,6 +1005,8 @@ function AnalysisProtocolScreen({
     draftEditSeq.current += 1;
     attemptRef.current = null;
     clearAnalysisDraft(storage, draftKey);
+    clearSavedAnalysisDrafts(storage, person.id, studyId);
+    latestServerCurrentRef.current = current;
     restoredFor.current = `${person.id}:${studyId}:${current.revision}`;
     const nextSlice = extractAnalysisProtocol(current.protocol);
     setPeople((prev) => withPeople(prev, namedPeople));
@@ -795,16 +1025,18 @@ function AnalysisProtocolScreen({
     onRefreshStudy?.();
   };
 
-  const ensureSavedForTestReading = async (): Promise<'already-clean' | 'saved' | 'blocked'> => {
+  const ensureSavedForTestReading = async (): Promise<EnsureSavedForTestResult> => {
     if (notice?.kind === 'stale') {
       noticeRef.current?.focus();
-      return 'blocked';
+      return { status: 'blocked' };
     }
     if (sameAnalysisProtocol(draftRef.current, base.slice)) {
-      return 'already-clean';
+      return { status: 'already-clean', revision: base.revision };
     }
-    const ok = await save(base.slice, base.revision, true);
-    return ok ? 'saved' : 'blocked';
+    const savedRevision = await save(base.slice, base.revision, true);
+    return savedRevision !== null
+      ? { status: 'saved', revision: savedRevision }
+      : { status: 'blocked' };
   };
 
   const advanceToStage = (stage: StageId) => {
@@ -1145,6 +1377,8 @@ function CodebookStageContent({
   const announce = useAnnounce();
   const listRootRef = useRef<HTMLDivElement>(null);
   const pasteBoxRef = useRef<HTMLDivElement>(null);
+  const pasteTriggerRef = useRef<HTMLButtonElement>(null);
+  const focusPasteTrigger = useFocusNext<'paste'>(() => pasteTriggerRef.current);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const { said: outcome, say, clear: clearOutcome, ref: outcomeRef } = useOutcome<{ words: string }>();
@@ -1286,10 +1520,8 @@ function CodebookStageContent({
       seenLabels.add(normalized);
       additions.push({
         id: crypto.randomUUID(),
-        label: candidate.label.slice(0, PROTOCOL_LIMITS.codeLabel),
-        ...(candidate.definition
-          ? { definition: candidate.definition.slice(0, PROTOCOL_LIMITS.codeDefinition) }
-          : {}),
+        label: candidate.label,
+        ...(candidate.definition ? { definition: candidate.definition } : {}),
         addedBy: personId,
       });
     }
@@ -1311,7 +1543,7 @@ function CodebookStageContent({
     if (exists) return;
     const promoted: Code = {
       id: crypto.randomUUID(),
-      label: trimmed.slice(0, PROTOCOL_LIMITS.codeLabel),
+      label: trimmed,
       addedBy: personId,
     };
     emit([...codebook, promoted], [...keys, mintCodeRowKey()]);
@@ -1426,6 +1658,7 @@ function CodebookStageContent({
             </Button>
             {!pasteOpen ? (
               <Button
+                ref={pasteTriggerRef}
                 variant="text"
                 onClick={() => {
                   clearOutcome();
@@ -1453,6 +1686,7 @@ function CodebookStageContent({
                 </Button>
                 <Button
                   onClick={() => {
+                    focusPasteTrigger('paste');
                     setPasteText('');
                     setPasteOpen(false);
                   }}
@@ -1522,6 +1756,9 @@ function ModelsStageContent({
   onChange: (next: AnalysisProtocolSlice['models']) => void;
 }) {
   const effectivePerTask = perTask || !allAnalysisModelsSame(models);
+  const focusChangeModel = useFocusNext<AnalysisJob | 'all'>((key) =>
+    document.getElementById(`change-model-${key}`),
+  );
 
   const rows: Array<{ key: AnalysisJob | 'all'; sentence: string; choice: ModelChoice }> =
     effectivePerTask
@@ -1582,7 +1819,10 @@ function ModelsStageContent({
                 legend={S.models.chooseFor[row.key]}
                 value={row.choice}
                 onChoose={(choice) => selectModel(row.key, choice)}
-                onDone={() => onChoosingChange(null)}
+                onDone={() => {
+                  focusChangeModel(row.key);
+                  onChoosingChange(null);
+                }}
               />
             ) : null}
           </li>

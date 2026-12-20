@@ -214,13 +214,15 @@ export function ProtocolDocument({
 
   return (
     <div className="space-y-8">
-      <FramingContext
-        studyId={studyId}
-        studyStored={studyStored}
-        draft={draft}
-        canEdit={canEdit}
-        historical={historical}
-      />
+      {historical ? (
+        <FramingContext
+          studyId={studyId}
+          studyStored={studyStored}
+          draft={draft}
+          canEdit={canEdit}
+          historical
+        />
+      ) : null}
 
       <div>
         <Stage

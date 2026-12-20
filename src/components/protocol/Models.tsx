@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, ChoiceList, Coordinate, Facts } from '@/components/ui';
+import { Button, ChoiceList, Coordinate, Facts, useFocusNext } from '@/components/ui';
 import type { ModelChoice, Protocol } from '@/lib/protocol/types';
 import { DEFAULT_MODEL_BY_PROVIDER, PROVIDER_MODELS, PROVIDER_OPTIONS } from '@/lib/providerRegistry';
 import type { AIProviderType } from '@/types';
@@ -31,6 +31,7 @@ function ModelFact({ choice }: { choice: ModelChoice }) {
  */
 export function Models({ draft, change, canEdit }: { draft: Protocol; change: Change; canEdit: boolean }) {
   const [choosing, setChoosing] = useState(false);
+  const focusChange = useFocusNext<'change'>(() => document.getElementById('interviewer-model-change'));
   const choice = draft.models.interview;
   const sentence = S.models.one.interview(modelName(choice));
 
@@ -63,7 +64,10 @@ export function Models({ draft, change, canEdit }: { draft: Protocol; change: Ch
             legend={S.models.chooseFor.interview}
             value={choice}
             onChoose={choose}
-            onDone={() => setChoosing(false)}
+            onDone={() => {
+              focusChange('change');
+              setChoosing(false);
+            }}
           />
         ) : null}
       </div>

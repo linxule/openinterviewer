@@ -25,7 +25,14 @@ import ResearcherShell from '@/components/shell/ResearcherShell';
 import { AccessSessionProvider } from '@/components/shell/session';
 import { StudyProvider } from '@/components/shell/Study';
 import type { AnalysisPlacePort } from '@/components/studyAnalysis';
-import { applyInterviewProtocol, extractInterviewProtocol } from '@/lib/protocol/slices';
+import {
+  applyAnalysisProtocol,
+  applyInterviewProtocol,
+  applyStudyFraming,
+  extractAnalysisProtocol,
+  extractInterviewProtocol,
+  extractStudyFraming,
+} from '@/lib/protocol/slices';
 import { DEFAULT_MODEL_BY_PROVIDER, PROVIDER_MODELS } from '@/lib/providerRegistry';
 
 const CLAUDE_MODEL_ID = DEFAULT_MODEL_BY_PROVIDER.claude;
@@ -645,5 +652,358 @@ describe('Analysis protocol place', () => {
     expect(document.title).toContain('Classroom AI, spring');
     const nav = screen.getByRole('navigation', { name: 'Study' });
     expect(within(nav).getByRole('link', { name: 'Analysis protocol' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('rebases an unsaved tab draft seamlessly when Study framing saves a new version on Overview, and preserves conflicts when the analysis slice changed', async () => {
+    const storage = createMemoryStorage();
+    const studyId = 'study-classroom-autumn';
+    const keyV3 = analysisDraftStorageKey({ personId: ANA.id, studyId, baseRevision: 3 });
+    const keyV4 = analysisDraftStorageKey({ personId: ANA.id, studyId, baseRevision: 4 });
+
+    // 1. Ana edits Reading focus + adds a starter code at version 3, then follows "Edit on Overview".
+    const firstVisit = renderPlace('empty', 'owner', { storage });
+    fireEvent.change(screen.getByLabelText('Reading focus'), {
+      target: { value: 'Attend to peer checking vs hand-written verification.' },
+    });
+    fireEvent.click(within(document.getElementById('focus')!).getByRole('button', { name: 'Continue' }));
+    const codebookStage = document.getElementById('codebook')!;
+    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Paste starter codes' }));
+    fireEvent.change(within(codebookStage).getByLabelText('Starter codes'), {
+      target: { value: 'Hand sketch — Working the proof on scratch paper first' },
+    });
+    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Add codes' }));
+    expect(storage.getItem(keyV3)).toContain('Attend to peer checking vs hand-written verification.');
+    firstVisit.unmount();
+
+    // Returning from Overview after saving Study framing (revision bumped 3 -> 4 without changing the analysis slice):
+    const secondVisit = renderPlace('empty', 'owner', {
+      storage,
+      mutate: (setup) => {
+        const framing = extractStudyFraming(setup.initialFound.current.protocol);
+        const updatedProtocol = applyStudyFraming(setup.initialFound.current.protocol, {
+          ...framing,
+          researchQuestion: 'How do undergraduates verify AI coursework on paper?',
+        });
+        setup.dataset.found.study.revision = 4;
+        setup.dataset.found.current = {
+          ...setup.dataset.found.current,
+          revision: 4,
+          protocol: updatedProtocol,
+        };
+        setup.initialFound = structuredClone(setup.dataset.found);
+      },
+    });
+
+    expect(screen.getByText(/Restored your unsaved changes/)).toBeTruthy();
+    expect(screen.getByText('How do undergraduates verify AI coursework on paper?')).toBeTruthy();
+    expect((screen.getByLabelText('Reading focus') as HTMLTextAreaElement).value).toBe(
+      'Attend to peer checking vs hand-written verification.',
+    );
+    expect(document.getElementById('codebook')?.textContent).toContain('Hand sketch');
+    expect(storage.getItem(keyV3)).toBeNull();
+    expect(storage.getItem(keyV4)).toContain('Attend to peer checking vs hand-written verification.');
+
+    // Clicking Save commits version 5 cleanly with zero stale conflict, preserving both v4's research question and Ana's draft!
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Saved as version 5.');
+    expect(secondVisit.setup.dataset.found.current.revision).toBe(5);
+    expect(secondVisit.setup.dataset.found.current.protocol.researchQuestion).toBe(
+      'How do undergraduates verify AI coursework on paper?',
+    );
+    expect(secondVisit.setup.dataset.found.current.protocol.reading.focus).toBe(
+      'Attend to peer checking vs hand-written verification.',
+    );
+    expect(secondVisit.setup.dataset.found.current.protocol.reading.codebook.map((c) => c.label)).toEqual([
+      'Hand sketch',
+    ]);
+    secondVisit.unmount();
+
+    // 2. Same-slice change while away: Ben saves an analysis change in v4 while Ana's tab holds an unsaved v3 draft.
+    const conflictStorage = createMemoryStorage();
+    const beforeAway = renderPlace('empty', 'owner', { storage: conflictStorage });
+    fireEvent.change(screen.getByLabelText('Reading focus'), {
+      target: { value: 'Ana’s unsaved focus before Overview.' },
+    });
+    beforeAway.unmount();
+
+    renderPlace('empty', 'owner', {
+      storage: conflictStorage,
+      mutate: (setup) => {
+        const benSlice = extractAnalysisProtocol(setup.initialFound.current.protocol);
+        const updatedProtocol = applyAnalysisProtocol(setup.initialFound.current.protocol, {
+          ...benSlice,
+          reading: { ...benSlice.reading, focus: 'Ben’s saved focus in v4.' },
+        });
+        setup.dataset.found.study.revision = 4;
+        setup.dataset.found.current = {
+          ...setup.dataset.found.current,
+          revision: 4,
+          createdBy: { by: BEN.id },
+          protocol: updatedProtocol,
+        };
+        setup.initialFound = structuredClone(setup.dataset.found);
+      },
+    });
+
+    expect(screen.getByText(/Restored your unsaved changes/)).toBeTruthy();
+    expect((screen.getByLabelText('Reading focus') as HTMLTextAreaElement).value).toBe(
+      'Ana’s unsaved focus before Overview.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/Ben Okafor saved version 4 while you were editing/);
+  });
+
+  it('keeps keyboard focus on stage inputs during background poll completion, checks ambiguous generation advances, flags stale-spec active runs, and renders servedModel', async () => {
+    let mode: 'ambiguous-no-run' | 'ambiguous-committed' | 'stale-existing' | 'async-Served' = 'ambiguous-no-run';
+    let pollCount = 0;
+
+    const { container } = renderPlace('imported', 'owner', {
+      wrapPort: (base, s) => ({
+        ...base,
+        async requestReading(input) {
+          const found = s.dataset.interviews.find((entry) => entry.item.id === input.interviewId)!;
+          if (mode === 'ambiguous-no-run') {
+            return { status: 'ambiguous' };
+          }
+          if (mode === 'ambiguous-committed') {
+            const nextGen = found.readings.reduce((max, r) => Math.max(max, r.generation), 0) + 1;
+            found.readings.push({
+              id: `reading-${input.interviewId}-g${nextGen}`,
+              interviewId: input.interviewId,
+              runId: `run-ambig-${nextGen}`,
+              generation: nextGen,
+              specRevision: s.dataset.found.study.revision,
+              state: 'complete',
+              model: { ...s.dataset.found.current.protocol.models.reading },
+              execution: { release: '6.10.0', model: 'claude-sonnet-5-5-20261022', routedProvider: null },
+              completedAt: Date.now(),
+              summary: 'Ambiguous reading that actually committed.',
+            });
+            return { status: 'ambiguous' };
+          }
+          if (mode === 'stale-existing') {
+            // Simulate an already-running reading whose specRevision is older (version 3) than the newly saved version 4!
+            const oldGen = found.readings.reduce((max, r) => Math.max(max, r.generation), 0) + 1;
+            found.readings.push({
+              id: `reading-${input.interviewId}-g${oldGen}`,
+              interviewId: input.interviewId,
+              runId: `run-old-spec-${oldGen}`,
+              generation: oldGen,
+              specRevision: 3,
+              state: 'started',
+              model: { ...s.dataset.found.current.protocol.models.reading },
+              execution: null,
+              completedAt: null,
+              summary: null,
+            });
+            return { status: 'existing', runId: `run-old-spec-${oldGen}`, generation: oldGen };
+          }
+          // 'async-Served': queue pending run that settles on poll with a distinct served execution.model
+          const nextGen = found.readings.reduce((max, r) => Math.max(max, r.generation), 0) + 1;
+          found.readings.push({
+            id: `reading-${input.interviewId}-g${nextGen}`,
+            interviewId: input.interviewId,
+            runId: `run-poll-${nextGen}`,
+            generation: nextGen,
+            specRevision: s.dataset.found.study.revision,
+            state: 'pending',
+            model: { ...s.dataset.found.current.protocol.models.reading },
+            execution: null,
+            completedAt: null,
+            summary: null,
+          });
+          return { status: 'accepted', runId: `run-poll-${nextGen}`, generation: nextGen };
+        },
+        async listReadings(input) {
+          const found = s.dataset.interviews.find((entry) => entry.item.id === input.interviewId);
+          const active = found?.readings.find((r) => r.state === 'pending' || r.state === 'started');
+          if (mode === 'async-Served' && active) {
+            pollCount += 1;
+            if (pollCount >= 2) {
+              active.state = 'complete';
+              active.completedAt = Date.now();
+              active.execution = { release: '6.10.0', model: 'claude-sonnet-5-5-20261022', routedProvider: null };
+              active.summary = 'Completed quietly in background while researcher kept typing.';
+            }
+          }
+          return base.listReadings(input);
+        },
+      }),
+    });
+
+    const aside = await screen.findByRole('complementary', { name: 'Test on one interview' });
+    // Interview 12 starts with an older completed generation-1 reading in 'imported'.
+    fireEvent.change(within(aside).getByLabelText('Interview'), { target: { value: 'int-12' } });
+
+    // 1. (#4/#9) Ambiguous request that did NOT create generation 2: Check must NOT mistake generation 1 for the requested test!
+    fireEvent.click(within(aside).getByRole('button', { name: 'Run test reading' }));
+    await within(aside).findByText(/Could not confirm whether that test reading started\./);
+    fireEvent.click(within(aside).getByRole('button', { name: 'Check' }));
+    const notStarted = await within(aside).findByText('No new test reading started. Run a test reading when ready.');
+    expect(document.activeElement).toBe(notStarted);
+
+    // 2. (#4/#9 + #18) Ambiguous request that DID commit generation 2: Check reports ready and renders servedModel (`served as`)!
+    mode = 'ambiguous-committed';
+    fireEvent.click(within(aside).getByRole('button', { name: 'Run test reading' }));
+    await within(aside).findByText(/Could not confirm whether that test reading started\./);
+    fireEvent.click(within(aside).getByRole('button', { name: 'Check' }));
+    const readyOutcome = await within(aside).findByText('Test reading ready for Interview 12.');
+    expect(document.activeElement).toBe(readyOutcome);
+    expect(within(aside).getByText(`claude:${CLAUDE_MODEL_ID}`)).toBeTruthy();
+    expect(within(aside).getByText('claude-sonnet-5-5-20261022')).toBeTruthy();
+    expect(aside.textContent).toContain('served as');
+
+    // 3. (#8 UI) Auto-saving dirty protocol (v3 -> v4) when `existing` returns an older specRevision (v3) reports truthfully!
+    mode = 'stale-existing';
+    fireEvent.change(screen.getByLabelText('Reading focus'), {
+      target: { value: 'Updated focus for version 4.' },
+    });
+    fireEvent.click(within(aside).getByRole('button', { name: 'Run test reading' }));
+    const olderRunning = await within(aside).findByText(
+      'Saved as version 4. A reading from version 3 is still running; wait for it to finish, then run a test reading.',
+    );
+    expect(document.activeElement).toBe(olderRunning);
+
+    // 4. (#2/#20) Background poll completion NEVER steals keyboard focus from the stage textarea being edited!
+    vi.useFakeTimers();
+    mode = 'async-Served';
+    pollCount = 0;
+    const interviewSelect = within(aside).getByLabelText('Interview') as HTMLSelectElement;
+    const otherInterviewId = [...interviewSelect.options].find((opt) => opt.value !== 'int-12')!.value;
+    fireEvent.change(interviewSelect, { target: { value: otherInterviewId } });
+    fireEvent.click(within(aside).getByRole('button', { name: 'Run test reading' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(within(aside).getByText('Reading running…')).toBeTruthy();
+
+    const focusTextarea = screen.getByLabelText('Reading focus') as HTMLTextAreaElement;
+    focusTextarea.focus();
+    fireEvent.change(focusTextarea, { target: { value: 'Typing mid-sentence while background reading finishes…' } });
+    expect(document.activeElement).toBe(focusTextarea);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEST_READING_POLL_MS);
+    });
+    expect(document.activeElement).toBe(focusTextarea);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TEST_READING_POLL_MS);
+    });
+    // Reading updated in place, politely announced, and keyboard focus NEVER left the textarea!
+    expect(within(aside).getByText('Completed quietly in background while researcher kept typing.')).toBeTruthy();
+    expect(document.activeElement).toBe(focusTextarea);
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toMatch(
+      /^Test reading ready for Interview \d+\.$/,
+    );
+  });
+
+  it('guards CAS base on idempotent receipt replay (#7), keeps pasted codebook text verbatim (#13), and restores focus on Paste Cancel & ModelPicker Done (Law 14)', async () => {
+    let saveCalls = 0;
+    let releaseFirstSave: (() => void) | null = null;
+
+    renderPlace('empty', 'owner', {
+      wrapPort: (base, setup) => ({
+        ...base,
+        async saveAnalysisProtocol(input) {
+          saveCalls += 1;
+          if (saveCalls === 1) {
+            await new Promise<void>((resolve) => {
+              releaseFirstSave = resolve;
+            });
+            const saved = await base.saveAnalysisProtocol(input);
+            if (saved.status !== 'saved') return saved;
+            // Simulate teammate Ben saving version 5 with a conflicting analysis slice BEFORE our replayed v4 receipt returns!
+            const benProtocol = applyAnalysisProtocol(saved.current.protocol, {
+              ...extractAnalysisProtocol(saved.current.protocol),
+              reading: {
+                ...saved.current.protocol.reading,
+                focus: 'Ben’s concurrent v5 focus.',
+              },
+            });
+            setup.dataset.found.study.revision = 5;
+            setup.dataset.found.current = {
+              ...saved.current,
+              revision: 5,
+              createdBy: { by: BEN.id },
+              protocol: benProtocol,
+            };
+            return {
+              status: 'saved',
+              revision: saved.revision,
+              current: structuredClone(setup.dataset.found.current),
+              people: [ANA, BEN],
+            };
+          }
+          return base.saveAnalysisProtocol(input);
+        },
+      }),
+    });
+
+    // 1. (#7) Save v4 while typing post-flight edits; receipt replays `{ revision: 4, current: v5 }`.
+    const focusTextarea = screen.getByLabelText('Reading focus');
+    fireEvent.change(focusTextarea, { target: { value: 'Ana’s v4 focus.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(releaseFirstSave).not.toBeNull());
+
+    // Type further edits while save is in flight
+    fireEvent.change(focusTextarea, { target: { value: 'Ana’s v6 follow-up focus.' } });
+    await act(async () => {
+      releaseFirstSave!();
+    });
+
+    // Subsequent Save MUST send Ana's committed v4 slice as `base` (not Ben's v5 slice!) so Ben's v5 triggers `stale`!
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText(/Ben Okafor saved version 5 while you were editing/);
+    fireEvent.click(screen.getByRole('button', { name: 'Use saved version' }));
+    await screen.findByText('Showing version 5 as it was saved. Your draft was discarded.');
+
+    // 2. (+Kimi Law-14) Focus returns to `Paste starter codes` on `Cancel`, and to `#change-model-all` on `AnalysisModelPicker` `Done`.
+    fireEvent.click(screen.getByRole('button', { name: 'Change Codebook' }));
+    const codebookStage = document.getElementById('codebook')!;
+    const pasteOpenBtn = within(codebookStage).getByRole('button', { name: 'Paste starter codes' });
+    fireEvent.click(pasteOpenBtn);
+    expect(document.activeElement).toBe(within(codebookStage).getByLabelText('Starter codes'));
+    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(within(codebookStage).getByRole('button', { name: 'Paste starter codes' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change Analysis models' }));
+    const modelsStage = document.getElementById('models')!;
+    fireEvent.click(within(modelsStage).getByRole('button', { name: 'Change, model for all analysis tasks' }));
+    fireEvent.click(within(modelsStage).getByRole('button', { name: 'Done' }));
+    const changeAllBtn = within(modelsStage).getByRole('button', { name: 'Change, model for all analysis tasks' });
+    expect(changeAllBtn).toHaveAttribute('id', 'change-model-all');
+    expect(document.activeElement).toBe(changeAllBtn);
+
+    // 3. (#13) Pasting starter codes over 200 / 2,000 chars keeps words verbatim (never silently `.slice`d) and flags them via Save -> Show me!
+    fireEvent.click(screen.getByRole('button', { name: 'Change Codebook' }));
+    const prefix200 = 'A'.repeat(200);
+    const longLabelA = `${prefix200}-alpha`;
+    const longLabelB = `${prefix200}-beta`;
+    const longDef = 'D'.repeat(2050);
+
+    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Paste starter codes' }));
+    fireEvent.change(within(codebookStage).getByLabelText('Starter codes'), {
+      target: {
+        value: `${longLabelA} — ${longDef}\n${longLabelB} — Distinct suffix after 200 chars`,
+      },
+    });
+    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Add codes' }));
+    expect(within(codebookStage).getByText('Added 2 codes to the codebook.')).toBeTruthy();
+    expect(within(codebookStage).getByText(longLabelA)).toBeTruthy();
+    expect(within(codebookStage).getByText(longLabelB)).toBeTruthy();
+    expect(within(codebookStage).getByText(longDef)).toBeTruthy();
+
+    // Settle Stage 2, click Save -> refused Notice -> Show me reopens Stage 2 and focuses the over-limit code input!
+    fireEvent.click(within(codebookStage).getByRole('button', { name: 'Done Codebook' }));
+    expect(codebookStage).toHaveAttribute('data-stage', 'settled');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(screen.getByText(/can’t be saved as written/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show me' }));
+    expect(codebookStage).toHaveAttribute('data-stage', 'open');
+    const codeNameInput = within(codebookStage).getByLabelText('Code name') as HTMLInputElement;
+    expect(document.activeElement).toBe(codeNameInput);
+    expect(codeNameInput.value).toBe(longLabelA);
   });
 });

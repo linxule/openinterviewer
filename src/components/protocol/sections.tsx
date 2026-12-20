@@ -98,13 +98,20 @@ export function FramingContext({
   const question = draft.researchQuestion.trim();
   const description = draft.description.trim();
   return (
-    <div className="max-w-[44rem] space-y-2">
-      <div className="space-y-1">
-        <Label className="block">{S.about.researchQuestion}</Label>
+    <div className="max-w-[44rem] space-y-2 font-sans">
+      <div>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <Label>{S.about.researchQuestion}</Label>
+          {canEdit && studyStored && !historical ? (
+            <TextLink id="edit-study-framing" href={`/studies/${studyId}`}>
+              {question !== '' ? S.framing.editOnOverview : S.framing.addOnOverview}
+            </TextLink>
+          ) : null}
+        </div>
         {question !== '' ? (
-          <p className={`whitespace-pre-wrap ${body}`}>{draft.researchQuestion}</p>
+          <p className={`mt-1 whitespace-pre-wrap ${body}`}>{draft.researchQuestion}</p>
         ) : (
-          <p className={muted}>{S.framing.noQuestion}</p>
+          <p className={`mt-1 ${muted}`}>{S.framing.noQuestion}</p>
         )}
       </div>
       {historical && description !== '' ? (
@@ -117,13 +124,6 @@ export function FramingContext({
         <div className="space-y-1 pt-1">
           <Label className="block">{S.about.topics}</Label>
           <p><Facts className="text-body" items={draft.topicAreas} /></p>
-        </div>
-      ) : null}
-      {canEdit && studyStored && !historical ? (
-        <div>
-          <TextLink id="edit-study-framing" href={`/studies/${studyId}`}>
-            {S.framing.editOnOverview}
-          </TextLink>
         </div>
       ) : null}
     </div>
