@@ -8,7 +8,7 @@ import { InterviewPage } from '@/components/interviews/InterviewPage';
 import { InterviewsList } from '@/components/interviews/InterviewsList';
 import type { InterviewsPort } from '@/components/interviews/port';
 import { createZipStream } from '@/lib/export/zipStream';
-import { DOCX_MIME_TYPE } from '@/lib/import/docx';
+import { DOCX_MIME_TYPE, MAX_DOCX_BYTES } from '@/lib/import/docx';
 import { focusWhenDrawn } from '../../fixtures/focus';
 
 const HREF = '/studies/study-classroom/interviews';
@@ -48,9 +48,17 @@ function wordParagraph(text: string): string {
   return `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
 }
 
-function wordTable(rows: ReadonlyArray<ReadonlyArray<string>>): string {
+function wordTable(rows: ReadonlyArray<ReadonlyArray<string | readonly string[]>>): string {
   return `<w:tbl>${rows
-    .map((cells) => `<w:tr>${cells.map((cell) => `<w:tc>${wordParagraph(cell)}</w:tc>`).join('')}</w:tr>`)
+    .map(
+      (cells) =>
+        `<w:tr>${cells
+          .map((cell) => {
+            const paras = Array.isArray(cell) ? cell : [cell];
+            return `<w:tc>${paras.map((line) => wordParagraph(line)).join('')}</w:tc>`;
+          })
+          .join('')}</w:tr>`,
+    )
     .join('')}</w:tbl>`;
 }
 
@@ -1174,6 +1182,196 @@ describe('human transcript import in the Interviews place', () => {
     expect((textarea as HTMLTextAreaElement).value).toContain('Everyone wrote doses on clipboards.');
     expect(screen.getByLabelText('Source note')).toHaveValue('field-valid.docx');
     expect(screen.getByRole('button', { name: 'Import transcript' })).toBeEnabled();
+  });
+
+  it('preserves authoritative .docx table speaker boundaries in single mode until the researcher manually edits Transcript text', async () => {
+    const sentPayloads: Array<Parameters<InterviewsPort['importInterview']>[0]> = [];
+    openList('day1', 'editor', (port) => ({
+      ...port,
+      async importInterview(input) {
+        sentPayloads.push(input);
+        return port.importInterview(input);
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const quotedSpeakerDocx = await makeDocxFile(
+      'quoted-cell.docx',
+      wordTable([
+        ['Speaker', 'Transcript'],
+        ['Interviewer', 'What did you note on the chart?'],
+        ['Participant', ['I wrote this down:', 'Interviewer: The exact wording.']],
+      ]),
+    );
+
+    fireEvent.change(screen.getByLabelText('Transcript file'), {
+      target: { files: [quotedSpeakerDocx] },
+    });
+
+    await screen.findByRole('list', { name: 'Speakers found' });
+    const textarea = screen.getByLabelText('Transcript text') as HTMLTextAreaElement;
+    expect(textarea.value).toContain('Interviewer: The exact wording.');
+    // Authoritative table parse keeps the quoted line inside Participant's turn (2 turns, not 3).
+    expect(screen.getByText('2 turns to import · 1 participant turn')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    await screen.findByText(/Imported Interview 1\./);
+    expect(sentPayloads[0].turns).toEqual([
+      { role: 'interviewer', speaker: 'Interviewer', text: 'What did you note on the chart?' },
+      {
+        role: 'participant',
+        speaker: 'Participant',
+        text: 'I wrote this down:\nInterviewer: The exact wording.',
+      },
+    ]);
+
+    // Uploading again and manually editing Transcript text clears the cached docx parse and re-parses live text.
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    fireEvent.change(screen.getByLabelText('Transcript file'), {
+      target: { files: [quotedSpeakerDocx] },
+    });
+    await screen.findByText('2 turns to import · 1 participant turn');
+
+    fireEvent.change(screen.getByLabelText('Transcript text'), {
+      target: { value: 'Interviewer: Edited question?\nParticipant: Edited answer.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    await screen.findByText(/Imported Interview 2\./);
+    expect(sentPayloads[1].turns).toEqual([
+      { role: 'interviewer', speaker: 'Interviewer', text: 'Edited question?' },
+      { role: 'participant', speaker: 'Participant', text: 'Edited answer.' },
+    ]);
+  });
+
+  it('preserves the single-mode idempotencyKey across ambiguous and unavailable replies so retries never duplicate', async () => {
+    const seenKeys: string[] = [];
+    let attempt = 0;
+
+    const { study } = openList('day1', 'owner', (port) => ({
+      ...port,
+      async importInterview(input) {
+        attempt += 1;
+        seenKeys.push(input.idempotencyKey);
+        if (attempt === 1) {
+          await port.importInterview(input);
+          return { status: 'ambiguous' };
+        }
+        if (attempt === 2) {
+          return { status: 'unavailable' };
+        }
+        return port.importInterview(input);
+      },
+    }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+    fireEvent.change(screen.getByLabelText('Transcript text'), {
+      target: { value: 'Interviewer: Question one?\nParticipant: Answer one.' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    expect(await screen.findByText(/We couldn’t confirm whether the transcript was imported\./)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    expect(await screen.findByText('That didn’t go through. Nothing was saved.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import transcript' }));
+    expect(await screen.findByText(/Imported Interview 1\./)).toBeInTheDocument();
+
+    expect(seenKeys).toHaveLength(3);
+    expect(seenKeys[0]).toBe(seenKeys[1]);
+    expect(seenKeys[1]).toBe(seenKeys[2]);
+    expect(study.interviews).toHaveLength(1);
+  });
+
+  it('rejects oversized files before calling arrayBuffer() and bounds batch file-read concurrency', async () => {
+    openList('day1', 'editor');
+    fireEvent.click(await screen.findByRole('button', { name: 'Import transcript' }));
+
+    const fileInput = screen.getByLabelText('Transcript file');
+
+    let oversizedDocxReadCalls = 0;
+    const oversizedDocx = new File(['x'], 'too-large.docx', { type: DOCX_MIME_TYPE });
+    Object.defineProperty(oversizedDocx, 'size', { value: MAX_DOCX_BYTES + 1 });
+    Object.defineProperty(oversizedDocx, 'arrayBuffer', {
+      value: () => {
+        oversizedDocxReadCalls += 1;
+        return Promise.resolve(new ArrayBuffer(1));
+      },
+    });
+
+    fireEvent.change(fileInput, { target: { files: [oversizedDocx] } });
+    expect(await screen.findByText('Word document exceeds the 4 MiB size limit.')).toBeInTheDocument();
+    expect(oversizedDocxReadCalls).toBe(0);
+    expect(screen.getByRole('button', { name: 'Import transcript' })).toBeDisabled();
+
+    let oversizedZipTxtReadCalls = 0;
+    const oversizedZipTxt = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], 'disguised.txt', {
+      type: 'text/plain',
+    });
+    Object.defineProperty(oversizedZipTxt, 'size', { value: MAX_DOCX_BYTES + 1 });
+    Object.defineProperty(oversizedZipTxt, 'arrayBuffer', {
+      value: () => {
+        oversizedZipTxtReadCalls += 1;
+        return Promise.resolve(new ArrayBuffer(4));
+      },
+    });
+
+    fireEvent.change(fileInput, { target: { files: [oversizedZipTxt] } });
+    expect(await screen.findByText('Word document exceeds the 4 MiB size limit.')).toBeInTheDocument();
+    expect(oversizedZipTxtReadCalls).toBe(0);
+
+    let oversizedTextReadCalls = 0;
+    const oversizedText = new File(['Interviewer: Hi'], 'giant.txt', { type: 'text/plain' });
+    Object.defineProperty(oversizedText, 'size', { value: 9 * 1024 * 1024 });
+    Object.defineProperty(oversizedText, 'arrayBuffer', {
+      value: () => {
+        oversizedTextReadCalls += 1;
+        return Promise.resolve(new ArrayBuffer(15));
+      },
+    });
+
+    fireEvent.change(fileInput, { target: { files: [oversizedText] } });
+    expect(await screen.findByText('Transcript file exceeds the 8 MiB size limit.')).toBeInTheDocument();
+    expect(oversizedTextReadCalls).toBe(0);
+
+    // Multi-file selection bounds concurrent file reads to at most 4 while preserving file order.
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const batchFiles = Array.from({ length: 6 }, (_, index) => {
+      const content = `Interviewer: Q${index + 1}?\nParticipant: A${index + 1}.`;
+      const encoded = new TextEncoder().encode(content).buffer;
+      const file = new File([content], `ordered-0${index + 1}.md`, { type: 'text/markdown' });
+      Object.defineProperty(file, 'arrayBuffer', {
+        value: () => {
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          return new Promise<ArrayBuffer>((resolve) => {
+            setTimeout(() => {
+              inFlight -= 1;
+              resolve(encoded);
+            }, 5);
+          });
+        },
+      });
+      return file;
+    });
+
+    fireEvent.change(fileInput, { target: { files: batchFiles } });
+    const filesList = await screen.findByRole('list', { name: 'Selected files' });
+    const renderedNames = within(filesList)
+      .getAllByRole('listitem')
+      .map((item) => item.querySelector('span')?.textContent);
+    expect(renderedNames).toEqual([
+      'ordered-01.md',
+      'ordered-02.md',
+      'ordered-03.md',
+      'ordered-04.md',
+      'ordered-05.md',
+      'ordered-06.md',
+    ]);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    expect(maxInFlight).toBeGreaterThan(1);
   });
 });
 
