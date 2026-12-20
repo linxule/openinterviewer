@@ -33,6 +33,10 @@ describe('validateProtocol refuses', () => {
       { kind: 'invalid', path: ['guide', 0, 'kind'] }],
     ['a provider the app cannot call', (p: Protocol) => { (p.models.reading as { provider: string }).provider = 'mistral'; },
       { kind: 'invalid', path: ['models', 'reading', 'provider'] }],
+    ['an unknown thinking effort on an analysis job', (p: Protocol) => { (p.models.reading as { effort: string }).effort = 'turbo'; },
+      { kind: 'invalid', path: ['models', 'reading', 'effort'] }],
+    ['an unknown conversationReasoning value', (p: Protocol) => { (p as { conversationReasoning: string }).conversationReasoning = 'turbo'; },
+      { kind: 'invalid', path: ['conversationReasoning'] }],
     ['a colour that is not one of the palette\'s', (p: Protocol) => { (p as { ground: string }).ground = '#FF00FF'; },
       { kind: 'invalid', path: ['ground'] }],
     ['an unsafe non-HTTPS stimulus URL', (p: Protocol) => {
@@ -91,5 +95,23 @@ describe('validateProtocol accepts what the researcher decides', () => {
     const result = validateProtocol(draft((p) => { p.languages = ['en']; }));
     expect(result.ok && result.protocol.consent.acceptLabel).toEqual({ en: 'I consent — begin the interview' });
     expect(result.ok && Object.keys(result.protocol.thankYou)).toEqual(['en']);
+  });
+
+  it('accepts every official thinking effort on any listed or unlisted model without static gating and normalizes interview effort with conversationReasoning', () => {
+    const result = validateProtocol(draft((p) => {
+      p.models.interview = { provider: 'gemini', model: 'gemini-custom-unlisted', effort: 'max' };
+      p.models.reading = { provider: 'claude', model: 'claude-haiku-4-5', effort: 'xhigh' };
+      p.models.crossCase = { provider: 'openai', model: 'gpt-unlisted-9', effort: 'none' };
+      p.models.explore = { provider: 'openrouter', model: 'qwen/qwen3.6-plus', effort: 'minimal' };
+    }));
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('expected valid protocol');
+    expect(result.protocol.conversationReasoning).toBe('max');
+    expect(result.protocol.models).toEqual({
+      interview: { provider: 'gemini', model: 'gemini-custom-unlisted', effort: 'max' },
+      reading: { provider: 'claude', model: 'claude-haiku-4-5', effort: 'xhigh' },
+      crossCase: { provider: 'openai', model: 'gpt-unlisted-9', effort: 'none' },
+      explore: { provider: 'openrouter', model: 'qwen/qwen3.6-plus', effort: 'minimal' },
+    });
   });
 });

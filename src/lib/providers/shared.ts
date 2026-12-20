@@ -9,7 +9,7 @@ import { EXPLORATION_ATTEMPT_DEADLINE_MS, type ExplorationProviderInput, type Ex
 import { explorationSystemPrompt, buildExplorationPrompt } from '../prompts/exploration';
 import { explorationResponseSchema } from '../providerSchemas';
 import { validateExplorationPayload } from '../providerValidation';
-import { ANALYSIS_EFFORT } from './effort';
+import { ANALYSIS_EFFORT, type ReasoningEffort } from './effort';
 import { toWireSchema, type SchemaDialect, type WireSchema } from './wireSchema';
 import { validBoundedText } from '../providerRegistry';
 
@@ -150,7 +150,7 @@ type ProviderText = { text: string | undefined; model?: string | null; routedPro
 
 export async function runExploreStudy(
   provider: AIProviderType,
-  input: ExplorationProviderInput,
+  input: ExplorationProviderInput & { effort?: ReasoningEffort },
   deadlineMs: number | undefined,
   send: (model: string, request: StructuredRequest) => Promise<ProviderText>,
 ): Promise<ProviderResult<ExplorationProviderPayload>> {
@@ -161,7 +161,7 @@ export async function runExploreStudy(
     system: explorationSystemPrompt,
     schema: explorationResponseSchema,
     schemaName: 'study_exploration',
-    effort: ANALYSIS_EFFORT,
+    effort: input.effort ?? ANALYSIS_EFFORT,
     maxOutputTokens: 12_000,
     deadlineMs: deadline,
     operation: 'exploration',
@@ -197,7 +197,10 @@ export abstract class StructuredProvider<D extends SchemaDialect> implements AIP
     };
   }
 
-  exploreStudy(input: ExplorationProviderInput, deadlineMs?: number): Promise<ProviderResult<ExplorationProviderPayload>> {
+  exploreStudy(
+    input: ExplorationProviderInput & { effort?: ReasoningEffort },
+    deadlineMs?: number,
+  ): Promise<ProviderResult<ExplorationProviderPayload>> {
     return runExploreStudy(this.provider, input, deadlineMs, (model, request) => this.send(model, request));
   }
 }

@@ -529,11 +529,32 @@ export function createDurableWorkspaceMethods(config: DurableWorkspaceConfig): W
       // researcher can intentionally turn V8 fields back off (a 6.6 DO rejects `saveRevision`/
       // `saveRevisionV7` whenever the current revision holds V8 fields); only a missing-method
       // error on `saveRevisionV8` falls back cleanly to `saveRevisionV7` / `saveRevision`.
+      const modelsRecord =
+        protocol !== null && protocol.models !== null && typeof protocol.models === 'object'
+          ? (protocol.models as unknown as Record<string, { effort?: unknown }>)
+          : null;
+      const interviewModelEffort = modelsRecord?.interview?.effort;
+      const nonLegacyEffort =
+        protocol !== null
+        && (
+          (protocol.conversationReasoning !== undefined
+            && protocol.conversationReasoning !== 'low'
+            && protocol.conversationReasoning !== 'medium')
+          || (interviewModelEffort !== undefined
+            && (
+              interviewModelEffort !== protocol.conversationReasoning
+              || (interviewModelEffort !== 'low' && interviewModelEffort !== 'medium')
+            ))
+          || (['reading', 'crossCase', 'explore'] as const).some(
+            (job) => modelsRecord?.[job]?.effort !== undefined && modelsRecord?.[job]?.effort !== 'medium',
+          )
+        );
       const needsV8 =
         protocol !== null
         && (
           (protocol.interviewerVoice !== undefined && protocol.interviewerVoice !== 'off')
           || protocol.voice === 'provider'
+          || nonLegacyEffort
           || (
             protocol.stimulus !== undefined
             && protocol.stimulus !== null

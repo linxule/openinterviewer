@@ -401,7 +401,7 @@ describe('delivery envelopes', () => {
       { id: 'grp-one', label: 'Group One', interviewIds: [iv1], originalCount: 1 },
       { id: 'grp-two', label: 'Group Two', interviewIds: [iv2], originalCount: 1 },
     ]);
-    expect(listed.readings[0].model).toEqual(first.protocol.models.crossCase);
+    expect(listed.readings[0].model).toEqual({ ...first.protocol.models.crossCase, effort: 'medium' });
     expect(await runInDurableObject(workspaceStub(), (_instance, state) => danglingReferences(state.storage.sql))).toEqual({});
   });
 });

@@ -21,7 +21,13 @@ describe('a new study', () => {
   it('discards unfinished interviews, runs every job on one model and starts with one short instruction', () => {
     const protocol = startingProtocol({ ...base, languages: ['en'] });
     expect(protocol.unfinished).toBe('discard');
-    expect(new Set(Object.values(protocol.models).map((choice) => JSON.stringify(choice))).size).toBe(1);
+    expect(
+      new Set(Object.values(protocol.models).map((choice) => `${choice.provider}:${choice.model}`)).size,
+    ).toBe(1);
+    expect(protocol.models.interview.effort).toBe('low');
+    expect(protocol.models.reading.effort).toBe('medium');
+    expect(protocol.models.crossCase.effort).toBe('medium');
+    expect(protocol.models.explore.effort).toBe('medium');
     expect(protocol.instructions).toHaveLength(1);
     expect(protocol.instructions[0].text).toMatch(/^Ask one short question at a time /);
     expect(protocol.instructions[0].text).toContain('bridge a shift in thread with a few of their own words');

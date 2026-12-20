@@ -22,10 +22,19 @@ export function contextOf(state: DurableObjectState): WorkspaceContext {
   return { sql: state.storage.sql, storage: state.storage, env: testEnv, objectName: state.id.name };
 }
 
-const MODEL = { provider: 'openai', model: 'gpt-6.1-sol' } as const;
+const INTERVIEW_MODEL = { provider: 'openai', model: 'gpt-6.1-sol', effort: 'low' } as const;
+const ANALYSIS_MODEL = { provider: 'openai', model: 'gpt-6.1-sol', effort: 'medium' } as const;
 
 export function protocol(overrides: Partial<Protocol> = {}): Protocol {
-  return makeProtocol({ models: { interview: MODEL, reading: MODEL, crossCase: MODEL, explore: MODEL }, ...overrides });
+  return makeProtocol({
+    models: {
+      interview: INTERVIEW_MODEL,
+      reading: ANALYSIS_MODEL,
+      crossCase: ANALYSIS_MODEL,
+      explore: ANALYSIS_MODEL,
+    },
+    ...overrides,
+  });
 }
 
 /** A study the editor saves as its first version, in the project they edit. */

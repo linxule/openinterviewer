@@ -36,4 +36,22 @@ describe('projectRevision', () => {
   it('keeps a revision written by the upgrade as such', () => {
     expect(projectRevision({ ...revision, createdBy: 'upgrade' }).createdBy).toBe('upgrade');
   });
+
+  it('projects legacy records without ModelChoice.effort from conversationReasoning and defaults analysis jobs to medium', () => {
+    const legacy = JSON.parse(JSON.stringify(revision)) as Record<string, any>;
+    delete legacy.protocol.models.interview.effort;
+    delete legacy.protocol.models.reading.effort;
+    legacy.protocol.models.crossCase.effort = 'unknown-future-effort';
+    legacy.protocol.models.explore.effort = 'xhigh';
+    legacy.protocol.conversationReasoning = 'medium';
+
+    const projected = projectRevision(legacy);
+    expect(projected.protocol.conversationReasoning).toBe('medium');
+    expect(projected.protocol.models).toEqual({
+      interview: { provider: 'gemini', model: 'gemini-4-neon', effort: 'medium' },
+      reading: { provider: 'gemini', model: 'gemini-4-neon', effort: 'medium' },
+      crossCase: { provider: 'gemini', model: 'gemini-4-neon', effort: 'medium' },
+      explore: { provider: 'gemini', model: 'gemini-4-neon', effort: 'xhigh' },
+    });
+  });
 });

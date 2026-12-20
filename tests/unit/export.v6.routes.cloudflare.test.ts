@@ -9,6 +9,7 @@ import {
   hasProjectTranscriptsV2CompleteMarker,
   hasTranscriptsV2CompleteMarker,
   renderAnalysisProtocolMarkdown,
+  renderInstructionsMarkdown,
   renderInterviewProtocolMarkdown,
   type StudyExportManifest,
 } from '@/lib/export/v6';
@@ -556,6 +557,33 @@ describe('6.0 Export v2 HTTP routes (/api/export/studies/[id] and /api/export/pr
     expect(liveMd).toContain('# Keeping up with work — interview protocol');
     expect(liveMd).toContain('## Live AI interviewer');
     expect(liveMd).toContain('Interviewer model: gemini-4-carbon (gemini)');
+    expect(liveMd).toContain('- Interviewer reasoning: low');
+
+    const customEffortRev = {
+      ...rev1,
+      protocol: {
+        ...rev1.protocol,
+        conversationReasoning: 'high' as const,
+        models: {
+          interview: { provider: 'claude' as const, model: 'claude-sonnet-5-5', effort: 'high' as const },
+          reading: { provider: 'openai' as const, model: 'gpt-6.2-sol', effort: 'xhigh' as const },
+          crossCase: { provider: 'gemini' as const, model: 'gemini-4-argon', effort: 'max' as const },
+          explore: { provider: 'openrouter' as const, model: 'openai/gpt-6.2-sol', effort: 'minimal' as const },
+        },
+      },
+    };
+    const peopleMap = new Map([[adaPerson.id, adaPerson]]);
+    const customIvMd = renderInterviewProtocolMarkdown(customEffortRev, peopleMap, { liveCollectionUsed: true });
+    expect(customIvMd).toContain('- Interviewer reasoning: high');
+    const customAnMd = renderAnalysisProtocolMarkdown(customEffortRev, peopleMap);
+    expect(customAnMd).toContain('- Reading reasoning: xhigh');
+    expect(customAnMd).toContain('- Comparison reasoning: max');
+    expect(customAnMd).toContain('- Explore reasoning: minimal');
+    const customInstMd = renderInstructionsMarkdown(customEffortRev, peopleMap);
+    expect(customInstMd).toContain('- Interviewer reasoning: high');
+    expect(customInstMd).toContain('- Reading reasoning: xhigh');
+    expect(customInstMd).toContain('- Comparison reasoning: max');
+    expect(customInstMd).toContain('- Explore reasoning: minimal');
 
     // Analysis protocol Markdown for version 1 includes research question, focus, models, and codebook definition + author.
     const analysisRes = await getStudyExport(

@@ -164,16 +164,52 @@ describe('GeminiProvider Interactions API', () => {
     expect(seenKeys.has('maxItems')).toBe(false);
     expect(seenKeys.has('minItems')).toBe(false);
   });
+
+  it.each([
+    ['none' as const, undefined],
+    ['minimal' as const, 'minimal'],
+    ['low' as const, 'low'],
+    ['medium' as const, 'medium'],
+    ['high' as const, 'high'],
+    ['xhigh' as const, 'xhigh'],
+    ['max' as const, 'xhigh'],
+  ])('maps effort %s to Gemini thinking_level %s', async (effort, expectedLevel) => {
+    geminiCreateMock.mockResolvedValue({
+      output_text: JSON.stringify(reply),
+      model: DEFAULT_GEMINI_MODEL,
+    });
+    const provider = new GeminiProvider(DEFAULT_GEMINI_MODEL, 'gemini-test', providerEndpoint('gemini', gateway));
+
+    await provider.structured({
+      system: 'System instructions.',
+      input: 'Hello',
+      schema: interviewerReplySchema,
+      schemaName: 'interviewer_reply',
+      effort,
+      maxOutputTokens: 4_096,
+      deadlineMs: 30_000,
+      operation: 'interviewer-turn',
+    }, validateInterviewerReply);
+
+    const genConfig = geminiCreateMock.mock.calls[0][0].generation_config;
+    expect(genConfig.thinking_level).toBe(expectedLevel);
+    expect(genConfig.max_output_tokens).toBe(4_096);
+  });
 });
 
 describe('ClaudeProvider native structured output', () => {
   it.each([
+    ['claude-sonnet-5-5', 'none' as const, undefined, undefined],
+    ['claude-sonnet-5-5', 'minimal' as const, { type: 'adaptive', display: 'omitted' }, 'low'],
     ['claude-sonnet-5-5', 'low' as const, { type: 'adaptive', display: 'omitted' }, 'low'],
     ['claude-sonnet-5-5', 'medium' as const, { type: 'adaptive', display: 'omitted' }, 'medium'],
-    ['claude-opus-5-5', 'low' as const, { type: 'adaptive', display: 'omitted' }, 'low'],
+    ['claude-opus-5-5', 'high' as const, { type: 'adaptive', display: 'omitted' }, 'high'],
+    ['claude-opus-5-5', 'xhigh' as const, { type: 'adaptive', display: 'omitted' }, 'xhigh'],
+    ['claude-opus-5-5', 'max' as const, { type: 'adaptive', display: 'omitted' }, 'max'],
     ['claude-haiku-5-5', 'low' as const, { type: 'adaptive', display: 'omitted' }, 'low'],
     ['claude-fable-5', 'medium' as const, { type: 'adaptive', display: 'omitted' }, 'medium'],
-    ['claude-haiku-4-5', 'medium' as const, undefined, undefined],
+    ['claude-haiku-4-5', 'medium' as const, { type: 'adaptive', display: 'omitted' }, 'medium'],
+    ['claude-haiku-4-5', 'none' as const, undefined, undefined],
   ])('%s at effort %s sends thinking %j and effort %s, without forced tools or sampling', async (model, effort, thinking, expectedEffort) => {
     claudeCreateMock.mockResolvedValue({
       content: [

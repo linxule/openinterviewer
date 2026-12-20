@@ -1,4 +1,5 @@
 import type { Code, ModelChoice } from '@/lib/protocol/types';
+import { ANALYSIS_EFFORT, type ReasoningEffort } from '@/lib/providers/effort';
 import { locateQuote, type TranscriptTurn } from './locate';
 import { fail, list, nullableText, record, text } from './replyShape';
 import { READING_BOUNDS } from './schemas';
@@ -70,9 +71,24 @@ export function readingFromReply(reply: unknown, transcript: readonly Transcript
 
 export type ReadingLens = ModelChoice | null;
 
-/** True iff both model choices name the same provider and model id. */
+/** True iff both model choices name the same provider and model id (used for reading-lens grouping). */
 export function sameModelChoice(a: ModelChoice | null | undefined, b: ModelChoice | null | undefined): boolean {
   return Boolean(a && b && a.provider === b.provider && a.model === b.model);
+}
+
+/** True iff both model choices name the same provider, model id, and effective thinking effort. */
+export function sameModelAndEffort(
+  a: ModelChoice | null | undefined,
+  b: ModelChoice | null | undefined,
+  defaultEffort: ReasoningEffort = ANALYSIS_EFFORT,
+): boolean {
+  return Boolean(
+    a
+    && b
+    && a.provider === b.provider
+    && a.model === b.model
+    && (a.effort ?? defaultEffort) === (b.effort ?? defaultEffort),
+  );
 }
 
 /**

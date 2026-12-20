@@ -296,7 +296,7 @@ describe('an ending', () => {
     const studyId = await saveStudy();
     const sitting = await opened(provider, studyId);
     // The study is edited while the interview runs: it is read as the study stands when it ends.
-    const reader = { provider: 'openai', model: 'gpt-6.1-sol-reader' } as const;
+    const reader = { provider: 'openai', model: 'gpt-6.1-sol-reader', effort: 'medium' } as const;
     await saveNext(studyId, 1, { models: { ...protocol().models, reading: reader } });
     provider.farewell('Thank you for your time.');
 

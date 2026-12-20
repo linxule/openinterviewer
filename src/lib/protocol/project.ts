@@ -3,6 +3,7 @@
 // (validateProtocol), so a field a later release adds or removes never makes a
 // stored revision unreadable. The compiler ties each list to its type.
 import type { ProfileField } from '@/types';
+import { ANALYSIS_EFFORT, INTERVIEW_DEFAULT_EFFORT, isReasoningEffort } from '@/lib/providers/effort';
 import { isGround } from './ground';
 import {
   JOBS,
@@ -43,7 +44,7 @@ const PROMPT_ITEM_KEYS = { id: true, kind: true, text: true, probes: true } as c
 const PROFILE_ITEM_KEYS = { id: true, kind: true, field: true } as const satisfies Record<keyof Extract<GuideItem, { kind: 'profile' }>, true>;
 const PROFILE_FIELD_KEYS = { label: true, extractionHint: true, required: true, options: true } as const satisfies Record<keyof Omit<ProfileField, 'id'>, true>;
 const INSTRUCTION_KEYS = { title: true, text: true } as const satisfies Record<keyof Protocol['instructions'][number], true>;
-const MODEL_KEYS = { provider: true, model: true } as const satisfies Record<keyof ModelChoice, true>;
+const MODEL_KEYS = { provider: true, model: true, effort: true } as const satisfies Record<keyof ModelChoice, true>;
 const READING_KEYS = { focus: true, codebook: true, language: true } as const satisfies Record<keyof Protocol['reading'], true>;
 const CODE_KEYS = { id: true, label: true, definition: true, addedBy: true } as const satisfies Record<keyof Code, true>;
 const STIMULUS_KEYS = { title: true, task: true, source: true } as const satisfies Record<keyof ProtocolStimulus, true>;
@@ -95,7 +96,25 @@ export function projectProtocol(stored: object): Protocol {
   protocol.consent = consent;
   protocol.guide = (protocol.guide as unknown[]).map(projectGuideItem);
   protocol.instructions = (protocol.instructions as unknown[]).map((block) => pick(block, INSTRUCTION_KEYS));
-  protocol.models = Object.fromEntries(JOBS.map((job) => [job, pick((protocol.models as Stored)[job], MODEL_KEYS)]));
+  const rawModels = (protocol.models ?? {}) as Stored;
+  const rawInterview = pick(rawModels.interview ?? {}, MODEL_KEYS);
+  const interviewEffort = isReasoningEffort(rawInterview.effort)
+    ? rawInterview.effort
+    : isReasoningEffort(protocol.conversationReasoning)
+      ? protocol.conversationReasoning
+      : INTERVIEW_DEFAULT_EFFORT;
+  protocol.conversationReasoning = interviewEffort;
+  protocol.models = Object.fromEntries(
+    JOBS.map((job) => {
+      const choice = pick(rawModels[job] ?? {}, MODEL_KEYS);
+      choice.effort = job === 'interview'
+        ? interviewEffort
+        : isReasoningEffort(choice.effort)
+          ? choice.effort
+          : ANALYSIS_EFFORT;
+      return [job, choice];
+    }),
+  );
   const reading = pick(protocol.reading, READING_KEYS);
   reading.codebook = (reading.codebook as unknown[]).map((code) => pick(code, CODE_KEYS));
   protocol.reading = reading;

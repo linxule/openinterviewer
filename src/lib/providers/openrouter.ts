@@ -3,7 +3,6 @@ import { withExactGatewayHeaders, type ProviderEndpoint } from './endpoint';
 import { StructuredProvider, type WireRequest } from './shared';
 import type { ReasoningEffort } from './effort';
 import { ProviderFailure } from '../providerErrors';
-import { isListedModel } from '../providerRegistry';
 import { openRouterDialect, type SchemaDialect } from './wireSchema';
 
 const ROUTING_POLICY = {
@@ -13,12 +12,8 @@ const ROUTING_POLICY = {
   allowFallbacks: false,
 };
 
-// With requireParameters, OpenRouter refuses (404) a model with no endpoint
-// that takes every parameter sent, and many models take no reasoning setting.
-// Every model the picker offers takes low and medium; any other slug gets no
-// `reasoning` member and runs at its own default.
-function reasoningMember(model: string, effort: ReasoningEffort): { reasoning?: { effort: ReasoningEffort } } {
-  return isListedModel('openrouter', model) ? { reasoning: { effort } } : {};
+function reasoningMember(effort: ReasoningEffort): { reasoning?: { effort: Exclude<ReasoningEffort, 'none'> } } {
+  return effort === 'none' ? {} : { reasoning: { effort } };
 }
 
 type OpenRouterChatResponse = Awaited<ReturnType<OpenRouter['chat']['send']>> & {
@@ -96,7 +91,7 @@ export class OpenRouterProvider extends StructuredProvider<SchemaDialect> {
         stream: false,
         maxCompletionTokens: request.maxOutputTokens,
         provider: ROUTING_POLICY,
-        ...reasoningMember(model, request.effort),
+        ...reasoningMember(request.effort),
         responseFormat: {
           type: 'json_schema',
           jsonSchema: { name: request.schemaName || 'openinterviewer_response', schema: request.schema, strict: true },

@@ -14,6 +14,8 @@ export interface ModelChoice {
   provider: AIProviderType;
   /** A concrete model id, sent as is. */
   model: string;
+  /** Thinking effort for this job; defaults to 'low' for interview and 'medium' for analysis jobs. */
+  effort?: ReasoningEffort;
 }
 
 /** One immutable version of a study. Every turn, the consent page, readings and the export read the revision a session ran under. */

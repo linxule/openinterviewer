@@ -603,6 +603,13 @@ describe('v6.6 saveRevisionV8 and admitSpeech client skew', () => {
     makeProtocol({ voice: 'provider' }),
     makeProtocol({ interviewerVoice: 'provider' }),
     makeProtocol({ interviewerVoice: 'device' }),
+    makeProtocol({ conversationReasoning: 'high' }),
+    makeProtocol({
+      models: {
+        ...makeProtocol().models,
+        reading: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'xhigh' },
+      },
+    }),
     makeProtocol({
       stimulus: {
         title: 'Observed flow',

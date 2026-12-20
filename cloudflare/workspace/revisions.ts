@@ -180,12 +180,26 @@ function advance(ws: WorkspaceContext, revision: StudyRevision): void {
   bumpMutationSeq(ws.sql, revision.createdAt);
 }
 
-/** Fields a writer before 6.6 does not know and would silently strip or refuse on full replacement. */
+/** Fields a writer before 6.6/6.10 does not know and would silently strip or refuse on full replacement. */
 function hasV8Fields(protocol: Protocol): boolean {
+  const nonLegacyConversation =
+    protocol.conversationReasoning !== 'low' && protocol.conversationReasoning !== 'medium';
+  const nonLegacyInterviewEffort =
+    protocol.models.interview.effort !== undefined
+    && (
+      protocol.models.interview.effort !== protocol.conversationReasoning
+      || (protocol.models.interview.effort !== 'low' && protocol.models.interview.effort !== 'medium')
+    );
+  const nonLegacyAnalysisEffort = (['reading', 'crossCase', 'explore'] as const).some(
+    (job) => protocol.models[job].effort !== undefined && protocol.models[job].effort !== 'medium',
+  );
   return (
     protocol.voice === 'provider'
     || (protocol.interviewerVoice !== undefined && protocol.interviewerVoice !== 'off')
     || (protocol.stimulus?.source.kind === 'html' && protocol.stimulus.source.observeInteractions === true)
+    || nonLegacyConversation
+    || nonLegacyInterviewEffort
+    || nonLegacyAnalysisEffort
   );
 }
 

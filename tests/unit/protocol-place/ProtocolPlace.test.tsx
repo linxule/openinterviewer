@@ -364,10 +364,10 @@ describe('the Interview protocol place', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Saved as version 2\./)).toBeInTheDocument();
     expect(study.current().protocol.models).toEqual({
-      interview: { provider: 'claude', model: 'claude-sonnet-5-5' },
-      reading: { provider: 'openai', model: 'gpt-6-mini' },
-      crossCase: { provider: 'openai', model: 'gpt-6' },
-      explore: { provider: 'gemini', model: 'gemini-4-neon' },
+      interview: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' },
+      reading: { provider: 'openai', model: 'gpt-6-mini', effort: 'medium' },
+      crossCase: { provider: 'openai', model: 'gpt-6', effort: 'medium' },
+      explore: { provider: 'gemini', model: 'gemini-4-neon', effort: 'medium' },
     });
   });
 

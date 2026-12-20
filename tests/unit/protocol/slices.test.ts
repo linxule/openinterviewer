@@ -254,9 +254,49 @@ describe('protocol slices', () => {
     expect(
       isLiveInterviewConfigured({
         ...documented,
+        models: {
+          ...documented.models,
+          interview: { ...documented.models.interview, effort: 'high' },
+        },
+      }),
+    ).toBe(true);
+    expect(
+      isLiveInterviewConfigured({
+        ...documented,
         instructions: [{ title: 'Manner', text: 'Ask for concrete incidents only.' }],
       }),
     ).toBe(true);
     expect(isLiveInterviewConfigured(makeProtocol())).toBe(true);
+  });
+
+  it('tracks ModelChoice.effort across interview and analysis slice comparison and application', () => {
+    const base = makeStartingStudy('How do engineers debug?');
+    const ivLow = extractInterviewProtocol(base);
+    const ivHigh = { ...ivLow, model: { ...ivLow.model, effort: 'high' as const } };
+    expect(sameInterviewProtocol(ivLow, ivHigh)).toBe(false);
+
+    const appliedIv = applyInterviewProtocol(base, ivHigh);
+    expect(appliedIv.models.interview.effort).toBe('high');
+    expect(appliedIv.conversationReasoning).toBe('high');
+
+    const anBase = extractAnalysisProtocol(base);
+    const anImplicitMedium = {
+      ...anBase,
+      models: {
+        ...anBase.models,
+        reading: { provider: anBase.models.reading.provider, model: anBase.models.reading.model },
+      },
+    };
+    expect(sameAnalysisProtocol(anBase, anImplicitMedium)).toBe(true);
+
+    const anXhigh = {
+      ...anBase,
+      models: {
+        ...anBase.models,
+        reading: { ...anBase.models.reading, effort: 'xhigh' as const },
+      },
+    };
+    expect(sameAnalysisProtocol(anBase, anXhigh)).toBe(false);
+    expect(applyAnalysisProtocol(base, anXhigh).models.reading.effort).toBe('xhigh');
   });
 });

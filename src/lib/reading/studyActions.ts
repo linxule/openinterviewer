@@ -186,7 +186,7 @@ export async function generateFollowupFromComparison(input: {
         ...prompt,
         schema: followupStudyResponseSchema,
         schemaName: 'followup_study',
-        effort: ANALYSIS_EFFORT,
+        effort: parentProtocol.models.crossCase.effort ?? ANALYSIS_EFFORT,
         maxOutputTokens: FOLLOWUP_MAX_OUTPUT_TOKENS,
         deadlineMs: SYNTHESIS_DEADLINE_MS,
         operation: 'followup-study',
@@ -478,6 +478,7 @@ export async function askWholeTranscripts(input: {
     question,
     studyConfig,
     interviews: storedInterviews,
+    effort: protocol.models.explore.effort ?? ANALYSIS_EFFORT,
     ...(previousQuestions ? { previousQuestions } : {}),
     ...(groups ? {
       groups: groups.map((group) => ({

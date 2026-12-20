@@ -18,6 +18,7 @@ import type { Person } from '@/lib/people/types';
 import { renderConsentPage } from '@/lib/protocol/consentPage';
 import { isLiveInterviewConfigured } from '@/lib/protocol/slices';
 import type { Code, GuideItem, ModelChoice, StudyRevision } from '@/lib/protocol/types';
+import { ANALYSIS_EFFORT } from '@/lib/providers/effort';
 import {
   effectivePassages,
   selectPinnedReading,
@@ -296,10 +297,13 @@ export function renderInstructionsMarkdown(
     `- Voice input: ${protocol.voice}`,
     `- Unfinished interviews: ${protocol.unfinished}`,
     `- Interviewer model: ${escapeMarkdownInline(protocol.models.interview.model)} (${protocol.models.interview.provider})`,
-    `- Interviewer reasoning: ${protocol.conversationReasoning}`,
+    `- Interviewer reasoning: ${protocol.models.interview.effort ?? protocol.conversationReasoning}`,
     `- Reading model: ${escapeMarkdownInline(protocol.models.reading.model)} (${protocol.models.reading.provider})`,
+    `- Reading reasoning: ${protocol.models.reading.effort ?? ANALYSIS_EFFORT}`,
     `- Comparison model: ${escapeMarkdownInline(protocol.models.crossCase.model)} (${protocol.models.crossCase.provider})`,
+    `- Comparison reasoning: ${protocol.models.crossCase.effort ?? ANALYSIS_EFFORT}`,
     `- Explore model: ${escapeMarkdownInline(protocol.models.explore.model)} (${protocol.models.explore.provider})`,
+    `- Explore reasoning: ${protocol.models.explore.effort ?? ANALYSIS_EFFORT}`,
     '',
     '## Research context',
     '',
@@ -429,7 +433,7 @@ export function renderInterviewProtocolMarkdown(
       '',
       `- Languages: ${protocol.languages.map((lang) => `${LANGUAGE_ENGLISH_NAMES[lang]} (${LANGUAGE_TAGS[lang]})`).join(', ')}`,
       `- Interviewer model: ${escapeMarkdownInline(protocol.models.interview.model)} (${protocol.models.interview.provider})`,
-      `- Interviewer reasoning: ${protocol.conversationReasoning}`,
+      `- Interviewer reasoning: ${protocol.models.interview.effort ?? protocol.conversationReasoning}`,
       `- Voice input: ${protocol.voice}`,
       `- Spoken interviewer questions: ${protocol.interviewerVoice ?? 'off'}`,
       `- Unfinished interviews: ${protocol.unfinished}`,
@@ -477,8 +481,11 @@ export function renderAnalysisProtocolMarkdown(
     '## Analysis models',
     '',
     `- Reading model: ${escapeMarkdownInline(protocol.models.reading.model)} (${protocol.models.reading.provider})`,
+    `- Reading reasoning: ${protocol.models.reading.effort ?? ANALYSIS_EFFORT}`,
     `- Comparison model: ${escapeMarkdownInline(protocol.models.crossCase.model)} (${protocol.models.crossCase.provider})`,
+    `- Comparison reasoning: ${protocol.models.crossCase.effort ?? ANALYSIS_EFFORT}`,
     `- Explore model: ${escapeMarkdownInline(protocol.models.explore.model)} (${protocol.models.explore.provider})`,
+    `- Explore reasoning: ${protocol.models.explore.effort ?? ANALYSIS_EFFORT}`,
     '',
     '## Codebook',
     '',
@@ -707,7 +714,7 @@ export function projectExportInterview(ctx: StudyExportContext, item: ExportItem
     if (rev) {
       studyName = rev.protocol.name;
       requestedInterview = rev.protocol.models.interview;
-      conversationReasoning = rev.protocol.conversationReasoning;
+      conversationReasoning = rev.protocol.models.interview.effort ?? rev.protocol.conversationReasoning;
     }
     startedAtMs = transcript.turns[0]?.at ?? item.acceptedAt ?? null;
     const eventsBySeq = new Map<number, StimulusMilestoneEvent[]>();

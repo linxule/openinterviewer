@@ -56,7 +56,7 @@ export async function interviewerTurn(adapter: AIProvider, input: InterviewerInp
     ...(input.stimulusImage ? { images: [input.stimulusImage] } : {}),
     schema: interviewerReplySchema,
     schemaName: 'interviewer_reply',
-    effort: input.protocol.conversationReasoning,
+    effort: input.protocol.models.interview.effort ?? input.protocol.conversationReasoning,
     maxOutputTokens: INTERVIEWER_MAX_OUTPUT_TOKENS,
     deadlineMs: INTERVIEW_DEADLINE_MS,
     operation: 'interviewer-turn',
@@ -83,7 +83,7 @@ export interface AIProvider {
   structured<T>(request: StructuredRequest, validate: (input: unknown) => T): Promise<Served<T>>;
 
   exploreStudy(
-    input: ExplorationProviderInput,
+    input: ExplorationProviderInput & { effort?: ReasoningEffort },
     /** Capped at the exploration attempt deadline. */
     deadlineMs?: number,
   ): Promise<ProviderResult<ExplorationProviderPayload>>;

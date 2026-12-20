@@ -1,7 +1,7 @@
 import type { InterviewerVoiceMode, VoiceInputMode } from '@/types';
 import type { InterviewLanguage } from '@/lib/i18n/languages';
 import { DEFAULT_MODEL_BY_PROVIDER } from '@/lib/providerRegistry';
-import type { ReasoningEffort } from '@/lib/providers/effort';
+import { ANALYSIS_EFFORT, INTERVIEW_DEFAULT_EFFORT, type ReasoningEffort } from '@/lib/providers/effort';
 import { renderConsentPage } from './consentPage';
 import { isGround, type Ground } from './ground';
 import { startingProtocol } from './startingTexts';
@@ -147,6 +147,7 @@ export function applyStudyFraming(protocol: Protocol, framing: StudyFraming): Pr
 
 export function extractInterviewProtocol(protocol: ReadableProtocol): InterviewProtocolSlice {
   const stimulus = cloneStimulus(protocol.stimulus);
+  const effort = protocol.models.interview.effort ?? protocol.conversationReasoning;
   return {
     guide: protocol.guide.map(cloneGuideItem),
     ...(stimulus !== undefined ? { stimulus } : {}),
@@ -164,8 +165,8 @@ export function extractInterviewProtocol(protocol: ReadableProtocol): InterviewP
       ? { interviewerVoice: protocol.interviewerVoice }
       : {}),
     unfinished: protocol.unfinished,
-    model: { ...protocol.models.interview },
-    conversationReasoning: protocol.conversationReasoning,
+    model: { ...protocol.models.interview, effort },
+    conversationReasoning: effort,
   };
 }
 
@@ -176,6 +177,12 @@ export function applyInterviewProtocol(protocol: Protocol, interview: InterviewP
     stimulus: _stimulus,
     ...rest
   } = protocol;
+  const effort =
+    (isPlainRecord(interview.model) && typeof interview.model.effort === 'string'
+      ? (interview.model.effort as ReasoningEffort)
+      : undefined)
+    ?? interview.conversationReasoning
+    ?? INTERVIEW_DEFAULT_EFFORT;
   return {
     ...rest,
     languages: Array.isArray(interview.languages)
@@ -191,9 +198,11 @@ export function applyInterviewProtocol(protocol: Protocol, interview: InterviewP
     unfinished: interview.unfinished,
     models: {
       ...protocol.models,
-      interview: interview.model,
+      interview: isPlainRecord(interview.model)
+        ? { ...interview.model, effort }
+        : interview.model,
     },
-    conversationReasoning: interview.conversationReasoning,
+    conversationReasoning: effort,
     ...(interview.stimulus !== undefined && interview.stimulus !== null ? { stimulus: interview.stimulus } : {}),
   };
 }
@@ -206,22 +215,29 @@ export function extractAnalysisProtocol(protocol: ReadableProtocol): AnalysisPro
       language: protocol.reading.language,
     },
     models: {
-      reading: { ...protocol.models.reading },
-      crossCase: { ...protocol.models.crossCase },
-      explore: { ...protocol.models.explore },
+      reading: { ...protocol.models.reading, effort: protocol.models.reading.effort ?? ANALYSIS_EFFORT },
+      crossCase: { ...protocol.models.crossCase, effort: protocol.models.crossCase.effort ?? ANALYSIS_EFFORT },
+      explore: { ...protocol.models.explore, effort: protocol.models.explore.effort ?? ANALYSIS_EFFORT },
     },
   };
 }
 
 export function applyAnalysisProtocol(protocol: Protocol, analysis: AnalysisProtocolSlice): Protocol {
+  const withAnalysisEffort = (choice: unknown): ModelChoice => {
+    if (!isPlainRecord(choice)) return undefined as unknown as ModelChoice;
+    return {
+      ...(choice as unknown as ModelChoice),
+      effort: typeof choice.effort === 'string' ? (choice.effort as ReasoningEffort) : ANALYSIS_EFFORT,
+    };
+  };
   return {
     ...protocol,
     reading: analysis.reading,
     models: {
       interview: { ...protocol.models.interview },
-      reading: isPlainRecord(analysis.models) ? (analysis.models.reading as ModelChoice) : (undefined as unknown as ModelChoice),
-      crossCase: isPlainRecord(analysis.models) ? (analysis.models.crossCase as ModelChoice) : (undefined as unknown as ModelChoice),
-      explore: isPlainRecord(analysis.models) ? (analysis.models.explore as ModelChoice) : (undefined as unknown as ModelChoice),
+      reading: isPlainRecord(analysis.models) ? withAnalysisEffort(analysis.models.reading) : (undefined as unknown as ModelChoice),
+      crossCase: isPlainRecord(analysis.models) ? withAnalysisEffort(analysis.models.crossCase) : (undefined as unknown as ModelChoice),
+      explore: isPlainRecord(analysis.models) ? withAnalysisEffort(analysis.models.explore) : (undefined as unknown as ModelChoice),
     },
   };
 }
@@ -306,9 +322,11 @@ function normalizeInterviewProtocol(slice: unknown): unknown {
     || !isPlainRecord(slice.model)
     || typeof slice.model.provider !== 'string'
     || typeof slice.model.model !== 'string'
+    || (slice.model.effort !== undefined && typeof slice.model.effort !== 'string')
     || typeof slice.voice !== 'string'
     || typeof slice.unfinished !== 'string'
-    || typeof slice.conversationReasoning !== 'string'
+    || (slice.conversationReasoning !== undefined && typeof slice.conversationReasoning !== 'string')
+    || (slice.model.effort === undefined && typeof slice.conversationReasoning !== 'string')
   ) {
     return null;
   }
@@ -347,6 +365,11 @@ function normalizeInterviewProtocol(slice: unknown): unknown {
       ? slice.interviewerVoice
       : undefined;
 
+  const interviewEffort =
+    typeof slice.model.effort === 'string'
+      ? slice.model.effort
+      : (slice.conversationReasoning as string);
+
   return {
     guide: slice.guide,
     ...(stimulus !== undefined ? { stimulus } : {}),
@@ -358,8 +381,8 @@ function normalizeInterviewProtocol(slice: unknown): unknown {
     voice: slice.voice,
     ...(interviewerVoice !== undefined ? { interviewerVoice } : {}),
     unfinished: slice.unfinished,
-    model: { provider: slice.model.provider, model: slice.model.model },
-    conversationReasoning: slice.conversationReasoning,
+    model: { provider: slice.model.provider, model: slice.model.model, effort: interviewEffort },
+    conversationReasoning: interviewEffort,
   };
 }
 
@@ -391,13 +414,22 @@ function normalizeAnalysisProtocol(slice: unknown): unknown {
     });
   }
   const modelKeys = ['reading', 'crossCase', 'explore'] as const;
-  const models: Record<string, { provider: string; model: string }> = {};
+  const models: Record<string, { provider: string; model: string; effort: string }> = {};
   for (const key of modelKeys) {
     const choice = slice.models[key];
-    if (!isPlainRecord(choice) || typeof choice.provider !== 'string' || typeof choice.model !== 'string') {
+    if (
+      !isPlainRecord(choice)
+      || typeof choice.provider !== 'string'
+      || typeof choice.model !== 'string'
+      || (choice.effort !== undefined && typeof choice.effort !== 'string')
+    ) {
       return null;
     }
-    models[key] = { provider: choice.provider, model: choice.model };
+    models[key] = {
+      provider: choice.provider,
+      model: choice.model,
+      effort: choice.effort ?? ANALYSIS_EFFORT,
+    };
   }
   return {
     reading: {
@@ -490,7 +522,12 @@ export function isLiveInterviewConfigured(protocol: ReadableProtocol, hasLinksOr
     readingLanguage: protocol.reading.language,
   });
 
-  if (protocol.conversationReasoning !== defaults.conversationReasoning) return true;
+  if (
+    protocol.conversationReasoning !== INTERVIEW_DEFAULT_EFFORT
+    || (protocol.models.interview.effort ?? INTERVIEW_DEFAULT_EFFORT) !== INTERVIEW_DEFAULT_EFFORT
+  ) {
+    return true;
+  }
   if (JSON.stringify(canonicalValue(protocol.instructions)) !== JSON.stringify(canonicalValue(defaults.instructions))) {
     return true;
   }

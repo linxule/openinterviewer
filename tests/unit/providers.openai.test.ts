@@ -6,6 +6,8 @@ import { RELEASE } from '@/lib/release';
 import { followupStudyResponseSchema, interviewerReplySchema } from '@/lib/providerSchemas';
 import { validateFollowupStudy, validateInterviewerReply } from '@/lib/providerValidation';
 import { ProviderFailure } from '@/lib/providerErrors';
+import type { ReasoningEffort } from '@/lib/providers/effort';
+import { REASONING_EFFORTS } from '@/lib/providers/effort';
 import { DEFAULT_OPENAI_MODEL } from '@/types';
 import { directEndpoint } from './directEndpoint';
 
@@ -42,7 +44,7 @@ function response(content: string, model = 'gpt-5.6-sol') {
   };
 }
 
-function runTurn(provider: OpenAIProvider, effort: 'low' | 'medium' = 'low', input = 'PARTICIPANT: Hi\n\nINTERVIEWER: Hello!') {
+function runTurn(provider: OpenAIProvider, effort: ReasoningEffort = 'low', input = 'PARTICIPANT: Hi\n\nINTERVIEWER: Hello!') {
   return provider.structured({
     system: 'System instructions.',
     input,
@@ -105,15 +107,14 @@ describe('OpenAIProvider', () => {
     expect(body.input).toContain('INTERVIEWER: Hello!');
   });
 
-  it('sends the requested reasoning effort without sampling overrides', async () => {
+  it('sends all official reasoning efforts directly without sampling overrides', async () => {
     createMock.mockResolvedValue(response(JSON.stringify(replyJson())));
     const provider = new OpenAIProvider(DEFAULT_OPENAI_MODEL, 'sk-test', directEndpoint('openai'));
 
-    await runTurn(provider, 'low');
-    expect(createMock.mock.calls[0][0].reasoning).toEqual({ effort: 'low' });
-
-    await runTurn(provider, 'medium');
-    expect(createMock.mock.calls[1][0].reasoning).toEqual({ effort: 'medium' });
+    for (const [index, effort] of REASONING_EFFORTS.entries()) {
+      await runTurn(provider, effort);
+      expect(createMock.mock.calls[index][0].reasoning).toEqual({ effort });
+    }
   });
 
   it.each(['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna'])('%s gets the requested effort without sampling overrides', async (model) => {

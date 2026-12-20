@@ -195,10 +195,20 @@ export function validateProtocol(value: unknown): ProtocolValidation {
       record(models[job], ['models', job], (choice) => {
         if (!isProviderType(choice.provider)) invalid(['models', job, 'provider']);
         else if (!isWellFormedModelId(choice.provider, choice.model)) invalid(['models', job, 'model']);
+        if (choice.effort !== undefined) {
+          oneOf(choice.effort, ['models', job, 'effort'], REASONING_EFFORTS);
+        }
       });
     }
   });
-  oneOf(p.conversationReasoning, ['conversationReasoning'], REASONING_EFFORTS);
+  const hasValidInterviewModelEffort =
+    isRecord(p.models)
+    && isRecord(p.models.interview)
+    && typeof p.models.interview.effort === 'string'
+    && (REASONING_EFFORTS as readonly string[]).includes(p.models.interview.effort);
+  if (p.conversationReasoning !== undefined || !hasValidInterviewModelEffort) {
+    oneOf(p.conversationReasoning, ['conversationReasoning'], REASONING_EFFORTS);
+  }
 
   const codeIds = new Set<string>();
   record(p.reading, ['reading'], (reading) => {

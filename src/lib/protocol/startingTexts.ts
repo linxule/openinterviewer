@@ -227,6 +227,7 @@ export function startingProtocol(input: {
     STARTING_CONSENT_BLOCKS.dataAndContact.text,
     STOP_AND_CONSENT,
   ];
+  const interviewEffort = input.model.effort ?? 'low';
   return {
     name: input.name,
     description: '',
@@ -246,8 +247,17 @@ export function startingProtocol(input: {
     thankYou: inLanguages(STARTING_THANK_YOU, languages),
     voice: 'off',
     unfinished: 'discard',
-    models: Object.fromEntries(JOBS.map((job) => [job, { ...input.model }])) as Protocol['models'],
-    conversationReasoning: 'low',
+    models: Object.fromEntries(
+      JOBS.map((job) => [
+        job,
+        {
+          provider: input.model.provider,
+          model: input.model.model,
+          effort: job === 'interview' ? interviewEffort : 'medium',
+        },
+      ]),
+    ) as Protocol['models'],
+    conversationReasoning: interviewEffort,
     reading: { focus: DEFAULT_READING_FOCUS, codebook: [], language: input.readingLanguage },
   };
 }

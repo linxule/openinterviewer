@@ -1884,4 +1884,227 @@ describe('6.0 cross-case comparisons, dialects and deletion invariants', () => {
       now: T0 + 8,
     })).toEqual({ status: 'busy' });
   });
+
+  it('wires per-job thinking effort across reading, crossCase, explore, and follow-up while keeping reading-lens grouping by provider/model and active-run dedup by provider/model/effort', async () => {
+    const settings = {
+      namespace: testEnv.WORKSPACE_STORE,
+      workspaceId: testEnv.WORKSPACE_ID,
+      jurisdiction: '' as const,
+      rateLimitSalt: String(testEnv.RATE_LIMIT_SALT),
+    };
+    const methods = createDurableWorkspaceMethods(settings);
+    const store = createDurableWorkspaceStore(settings);
+    const stub = workspaceStub();
+    const route = resolveProviderRoute({ ...testEnv, ...GATEWAY_ENV });
+    if (!route.ok) throw new Error('expected valid route');
+    const keys = {
+      anthropicApiKey: 'sk-ant-synthetic',
+      openaiApiKey: 'sk-oai-synthetic',
+      geminiApiKey: 'sk-gem-synthetic',
+      openrouterApiKey: 'sk-or-synthetic',
+      route: route.route,
+    };
+
+    // Configure distinct official thinking levels per analysis job via saveAnalysisProtocol.
+    const read0 = await stub.readStudy({ actor: EDITOR, studyId: STUDY });
+    if (read0.status !== 'found') throw new Error(read0.status);
+    const apBase = extractAnalysisProtocol(read0.current.protocol);
+    expect(await stub.saveAnalysisProtocol({
+      actor: EDITOR,
+      studyId: STUDY,
+      base: apBase,
+      analysis: {
+        ...apBase,
+        models: {
+          reading: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'low' },
+          crossCase: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'xhigh' },
+          explore: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'max' },
+        },
+      },
+      idempotencyKey: 'effort_ap_save_key_00001',
+      now: T0,
+    })).toMatchObject({ status: 'saved' });
+
+    await seedCleanInterview('int-eff-1', [{ i: 'What changed?' }, { p: 'We switched to morning huddles.' }], { number: 1 });
+
+    // 1. Request reading 1 (uses protocol.models.reading effort = 'low'); active dedup checks effort too!
+    const r1 = await stub.requestReading({
+      actor: EDITOR,
+      interviewId: 'int-eff-1',
+      expectedGeneration: 0,
+      idempotencyKey: 'effort_read_low_key_0001',
+      budget: BUDGET,
+      now: T0 + 1,
+    });
+    expect(r1).toMatchObject({ status: 'accepted', generation: 1 });
+    if (r1.status !== 'accepted') throw new Error('expected accepted');
+
+    // Same provider + model + effort ('low') deduplicates to existing run:
+    expect(await stub.requestReading({
+      actor: EDITOR,
+      interviewId: 'int-eff-1',
+      expectedGeneration: 0,
+      model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'low' },
+      idempotencyKey: 'effort_read_low_key_0002',
+      budget: BUDGET,
+      now: T0 + 2,
+    })).toEqual({ status: 'existing', runId: r1.runId, generation: 1 });
+
+    // Same provider + model at DIFFERENT effort ('high') returns state-changed instead of deduplicating!
+    expect(await stub.requestReading({
+      actor: EDITOR,
+      interviewId: 'int-eff-1',
+      expectedGeneration: 0,
+      model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' },
+      idempotencyKey: 'effort_read_high_while_active',
+      budget: BUDGET,
+      now: T0 + 3,
+    })).toEqual({ status: 'state-changed' });
+
+    // Execute reading 1 and confirm OpenAI wire body carries reasoning.effort = 'low'.
+    const readProvider1 = installProviderFixture({
+      kind: 'success',
+      synthesis: {
+        summary: 'Low-effort reading summary.',
+        passages: [{ turn: 2, quote: 'morning huddles', codeId: CODE.id, proposedCode: null, reason: 'Routine.' }],
+      },
+    });
+    await makeDueNow(r1.runId);
+    await deliver([await dispatchNextRun()]);
+    expect((readProvider1.requests[0].body as { reasoning?: { effort?: string } }).reasoning).toEqual({ effort: 'low' });
+    vi.restoreAllMocks();
+    queue = captureQueue();
+
+    // 2. Request contrasting reading 2 on the SAME provider/model at effort 'high':
+    // reading-lens grouping (`sameModelChoice`) still groups both generations under `openai / gpt-6.2-sol` and pins generation 2!
+    const r2 = await stub.requestReading({
+      actor: EDITOR,
+      interviewId: 'int-eff-1',
+      expectedGeneration: 1,
+      model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' },
+      idempotencyKey: 'effort_read_high_key_0001',
+      budget: BUDGET,
+      now: T0 + 4,
+    });
+    expect(r2).toMatchObject({ status: 'accepted', generation: 2 });
+    if (r2.status !== 'accepted') throw new Error('expected accepted');
+
+    const readProvider2 = installProviderFixture({
+      kind: 'success',
+      synthesis: {
+        summary: 'High-effort reading summary.',
+        passages: [{ turn: 2, quote: 'switched to morning huddles', codeId: CODE.id, proposedCode: null, reason: 'Deeper.' }],
+      },
+    });
+    await makeDueNow(r2.runId);
+    await deliver([await dispatchNextRun()]);
+    expect((readProvider2.requests[0].body as { reasoning?: { effort?: string } }).reasoning).toEqual({ effort: 'high' });
+    vi.restoreAllMocks();
+    queue = captureQueue();
+
+    const readingsReply = await stub.listReadings({ actor: READER, interviewId: 'int-eff-1' });
+    if (readingsReply.status !== 'readings') throw new Error('expected readings');
+    expect(readingsReply.readings.map((entry) => entry.model)).toEqual([
+      { provider: 'openai', model: 'gpt-6.2-sol', effort: 'low' },
+      { provider: 'openai', model: 'gpt-6.2-sol', effort: 'high' },
+    ]);
+
+    // 3. Cross-case with `readingModel: { provider: 'openai', model: 'gpt-6.2-sol' }` matches the lens (generation 2's passage)
+    // and active cross-case dedup checks `sameModelAndEffort`.
+    const cc1 = await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-eff-1'],
+      readingModel: { provider: 'openai', model: 'gpt-6.2-sol' },
+      idempotencyKey: 'effort_cc_xhigh_key_0001',
+      budget: BUDGET,
+      now: T0 + 5,
+    });
+    expect(cc1.status).toBe('accepted');
+    if (cc1.status !== 'accepted') throw new Error('expected accepted');
+
+    // Same model at DIFFERENT effort ('low') while 'xhigh' run is active -> busy!
+    expect(await stub.requestCrossCase({
+      actor: EDITOR,
+      studyId: STUDY,
+      interviewIds: ['int-eff-1'],
+      readingModel: { provider: 'openai', model: 'gpt-6.2-sol' },
+      model: { provider: 'openai', model: 'gpt-6.2-sol', effort: 'low' },
+      idempotencyKey: 'effort_cc_low_busy_key_01',
+      budget: BUDGET,
+      now: T0 + 6,
+    })).toEqual({ status: 'busy' });
+
+    const ccProvider = installProviderFixture({
+      kind: 'success',
+      synthesis: {
+        patterns: [{ heading: 'Morning huddles', centralIdea: 'Daily coordination.', supporting: ['1.1'], challenging: [] }],
+        divergences: [],
+        limitations: [],
+      },
+    });
+    await makeDueNow(cc1.runId);
+    await deliver([await dispatchNextRun()]);
+    expect((ccProvider.requests[0].body as { reasoning?: { effort?: string } }).reasoning).toEqual({ effort: 'xhigh' });
+    expect(JSON.stringify(ccProvider.requests[0].body)).toContain('switched to morning huddles');
+    vi.restoreAllMocks();
+
+    const ccList = await stub.listCrossCaseReadings({ actor: READER, studyId: STUDY });
+    if (ccList.status !== 'cross-case-readings') throw new Error('expected cross-case-readings');
+    expect(ccList.readings[0].model).toEqual({ provider: 'openai', model: 'gpt-6.2-sol', effort: 'xhigh' });
+
+    // 4. Follow-up study drafting uses `protocol.models.crossCase.effort` ('xhigh').
+    const fuProvider = installProviderFixture({
+      kind: 'success',
+      synthesis: {
+        name: 'Huddles follow-up',
+        researchQuestion: 'How do huddles scale?',
+        coreQuestions: ['What happens when someone misses one?'],
+      },
+    });
+    const fu = await generateFollowupFromComparison({
+      actor: EDITOR,
+      studyId: STUDY,
+      crossCaseId: ccList.readings[0].reading.id,
+      patternId: '1',
+      idempotencyKey: 'effort_followup_key_00001',
+      methods,
+      drafts: store.followupDraft(EDITOR),
+      keys,
+      chargeBudget: async () => ({ status: 'admitted' }),
+    });
+    expect(fu.status).toBe('generated');
+    expect((fuProvider.requests[0].body as { reasoning?: { effort?: string } }).reasoning).toEqual({ effort: 'xhigh' });
+    vi.restoreAllMocks();
+
+    // 5. Whole-transcript exploration (`askWholeTranscripts`) uses `protocol.models.explore.effort` ('max').
+    const exploreProvider = installProviderFixture({
+      kind: 'success',
+      synthesis: {
+        answer: 'Teams switched to morning huddles.',
+        findings: [{
+          heading: 'Huddles',
+          interpretation: 'Morning sync replaced ad-hoc notes.',
+          supporting: [{ interviewIndex: 1, turnIndex: 2, quote: 'We switched to morning huddles.' }],
+          challenging: [],
+          uncertain: [],
+        }],
+        limitations: ['Single interview.'],
+      },
+    });
+    const asked = await askWholeTranscripts({
+      actor: EDITOR,
+      studyId: STUDY,
+      question: 'How do teams coordinate?',
+      idempotencyKey: 'effort_explore_max_key_01',
+      methods,
+      notebook: store.exploration(EDITOR),
+      receiptSecret: 'synthetic-receipt-secret-for-test-only',
+      keys,
+      chargeBudget: async () => ({ status: 'admitted' }),
+    });
+    expect(asked.status).toBe('answered');
+    expect((exploreProvider.requests[0].body as { reasoning?: { effort?: string } }).reasoning).toEqual({ effort: 'max' });
+    await assertCleanReferences();
+  });
 });

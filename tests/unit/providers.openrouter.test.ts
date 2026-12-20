@@ -5,6 +5,7 @@ import { OpenRouterProvider } from '@/lib/providers/openrouter';
 import { RELEASE } from '@/lib/release';
 import { followupStudyResponseSchema, interviewerReplySchema } from '@/lib/providerSchemas';
 import { validateFollowupStudy, validateInterviewerReply } from '@/lib/providerValidation';
+import type { ReasoningEffort } from '@/lib/providers/effort';
 import { DEFAULT_OPENROUTER_MODEL } from '@/types';
 import { directEndpoint } from './directEndpoint';
 import { makeStoredInterview, makeStudyConfig } from '../fixtures/models';
@@ -44,7 +45,7 @@ function completion(content: string, options?: { model?: string; provider?: stri
   };
 }
 
-function runTurn(provider: OpenRouterProvider, effort: 'low' | 'medium' = 'low', schema = interviewerReplySchema) {
+function runTurn(provider: OpenRouterProvider, effort: ReasoningEffort = 'low', schema = interviewerReplySchema) {
   return provider.structured({
     system: 'System',
     input: 'Hi',
@@ -109,15 +110,19 @@ describe('OpenRouterProvider', () => {
     expect(sendMock).toHaveBeenCalledTimes(1);
   });
 
-  it('sends reasoning only to a model the picker offers; a custom slug runs at its own default', async () => {
+  it('sends reasoning for any listed or custom model slug when effort is not none, and omits reasoning for none', async () => {
     const custom = 'mistralai/ministral-8b-2512';
     sendMock.mockResolvedValue(completion(JSON.stringify(replyJson()), { model: custom, provider: 'Mistral' }));
 
-    await runTurn(new OpenRouterProvider(custom, 'or-test', directEndpoint('openrouter')), 'medium');
-    await runTurn(new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter')), 'medium');
+    await runTurn(new OpenRouterProvider(custom, 'or-test', directEndpoint('openrouter')), 'high');
+    await runTurn(new OpenRouterProvider(custom, 'or-test', directEndpoint('openrouter')), 'none');
+    await runTurn(new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter')), 'none');
+    await runTurn(new OpenRouterProvider(DEFAULT_OPENROUTER_MODEL, 'or-test', directEndpoint('openrouter')), 'xhigh');
 
-    expect(sendMock.mock.calls[0][0].chatRequest).not.toHaveProperty('reasoning');
-    expect(sendMock.mock.calls[1][0].chatRequest.reasoning).toEqual({ effort: 'medium' });
+    expect(sendMock.mock.calls[0][0].chatRequest.reasoning).toEqual({ effort: 'high' });
+    expect(sendMock.mock.calls[1][0].chatRequest).not.toHaveProperty('reasoning');
+    expect(sendMock.mock.calls[2][0].chatRequest).not.toHaveProperty('reasoning');
+    expect(sendMock.mock.calls[3][0].chatRequest.reasoning).toEqual({ effort: 'xhigh' });
   });
 
   it.each([

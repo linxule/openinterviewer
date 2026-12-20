@@ -13,6 +13,7 @@ import {
   isNonterminalJobState,
 } from '../../src/lib/storage/analysisProtocol';
 import { isProviderType, isWellFormedModelId, validBoundedText } from '../../src/lib/providerRegistry';
+import { isReasoningEffort } from '../../src/lib/providers/effort';
 import { utf8Bytes } from '../../src/lib/byteSize';
 import { canonicalJson } from '../../src/lib/backup/format';
 import type { Execution } from '../../src/lib/conversation/types';
@@ -21,6 +22,7 @@ import type { ModelChoice, Protocol as StudyProtocol } from '../../src/lib/proto
 import type { RunSource } from '../../src/lib/reading/crossCase';
 import {
   effectivePassages,
+  sameModelAndEffort,
   sameModelChoice,
   selectPinnedReading,
   type InterviewPassages,
@@ -305,7 +307,11 @@ function parseRunModel(modelJson: string): ModelChoice {
   if (!isPlainObject(parsed) || !isProviderType(parsed.provider) || !validBoundedText(parsed.model)) {
     throw new CorruptRecordError('analysis');
   }
-  return { provider: parsed.provider, model: parsed.model };
+  return {
+    provider: parsed.provider,
+    model: parsed.model,
+    ...(isReasoningEffort(parsed.effort) ? { effort: parsed.effort } : {}),
+  };
 }
 
 function readStoredRunModel(modelJson: string | null): ModelChoice | undefined {
@@ -313,7 +319,11 @@ function readStoredRunModel(modelJson: string | null): ModelChoice | undefined {
   try {
     const parsed: unknown = JSON.parse(modelJson);
     if (isPlainObject(parsed) && isProviderType(parsed.provider) && validBoundedText(parsed.model)) {
-      return { provider: parsed.provider, model: parsed.model };
+      return {
+        provider: parsed.provider,
+        model: parsed.model,
+        ...(isReasoningEffort(parsed.effort) ? { effort: parsed.effort } : {}),
+      };
     }
   } catch {
     // Unrecognized historical/retired provider omits model rather than crashing read/list paths.
@@ -322,7 +332,20 @@ function readStoredRunModel(modelJson: string | null): ModelChoice | undefined {
 }
 
 function isModelChoiceInput(value: unknown): value is ModelChoice {
-  return isPlainObject(value) && isProviderType(value.provider) && isWellFormedModelId(value.provider, value.model);
+  return (
+    isPlainObject(value)
+    && isProviderType(value.provider)
+    && isWellFormedModelId(value.provider, value.model)
+    && (value.effort === undefined || isReasoningEffort(value.effort))
+  );
+}
+
+function sanitizeModelChoice(choice: ModelChoice): ModelChoice {
+  return {
+    provider: choice.provider,
+    model: choice.model,
+    ...(choice.effort !== undefined ? { effort: choice.effort } : {}),
+  };
 }
 
 function sameOptionalModelChoice(a: ModelChoice | null | undefined, b: ModelChoice | null | undefined): boolean {
@@ -355,7 +378,14 @@ export function runReadingModel(modelJson: string | null): ModelChoice | undefin
   if (!modelJson) return undefined;
   try {
     const parsed: unknown = JSON.parse(modelJson);
-    return isPlainObject(parsed) && isModelChoiceInput(parsed.readingModel) ? parsed.readingModel : undefined;
+    if (!isPlainObject(parsed) || !isPlainObject(parsed.readingModel)) return undefined;
+    const rm = parsed.readingModel;
+    if (!isProviderType(rm.provider) || !validBoundedText(rm.model)) return undefined;
+    return {
+      provider: rm.provider,
+      model: rm.model,
+      ...(isReasoningEffort(rm.effort) ? { effort: rm.effort } : {}),
+    };
   } catch {
     return undefined;
   }
@@ -586,11 +616,11 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   const found = readStudyWithCurrent(ws, interview.study_id);
   if (!found?.current) return { status: 'not-found' };
 
-  const chosenModel = input.model ?? found.current.protocol.models.reading;
+  const chosenModel = input.model ? sanitizeModelChoice(input.model) : found.current.protocol.models.reading;
   const keyDigest = `${interview.id}:${input.idempotencyKey}`;
   const fingerprint = input.model === undefined
     ? String(input.expectedGeneration)
-    : `${input.expectedGeneration}:${chosenModel.provider}:${chosenModel.model}`;
+    : `${input.expectedGeneration}:${chosenModel.provider}:${chosenModel.model}${input.model.effort !== undefined ? `:${input.model.effort}` : ''}`;
   const receipt = sql
     .exec<RetryReceiptRow>(
       `SELECT fingerprint, target_id, disposition, result_json, expires_at FROM idempotency_receipts
@@ -621,7 +651,7 @@ export const requestReading: ResearcherStep<'requestReading'> = async (ws, _gran
   if (active) {
     if (input.expectedGeneration === active.generation || input.expectedGeneration === active.generation - 1) {
       const activeModel = readStoredRunModel(active.model_json);
-      if (!activeModel || !sameModelChoice(activeModel, chosenModel)) return { status: 'state-changed' };
+      if (!activeModel || !sameModelAndEffort(activeModel, chosenModel)) return { status: 'state-changed' };
       const activeRevision =
         active.spec_revision === found.study.revision
           ? found.current
@@ -710,15 +740,16 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
   const found = readStudyWithCurrent(ws, input.studyId);
   if (!found?.current || isFenced(sql, input.studyId, '')) return { status: 'not-found' };
 
-  const chosenModel = input.model ?? found.current.protocol.models.crossCase;
+  const chosenModel = input.model ? sanitizeModelChoice(input.model) : found.current.protocol.models.crossCase;
+  const chosenReadingModel = input.readingModel ? sanitizeModelChoice(input.readingModel) : undefined;
   const keyDigest = `${input.studyId}:${input.idempotencyKey}`;
-  const fingerprint = groups === undefined && input.readingModel === undefined && input.model === undefined
+  const fingerprint = groups === undefined && chosenReadingModel === undefined && input.model === undefined
     ? JSON.stringify([...wantedIds].sort())
     : canonicalJson({
         wantedIds: [...wantedIds].sort(),
         groups: groups ?? null,
-        readingModel: input.readingModel ?? null,
-        model: input.model ?? null,
+        readingModel: chosenReadingModel ?? null,
+        model: input.model ? chosenModel : null,
       });
   const receipt = sql
     .exec<RetryReceiptRow>(
@@ -896,8 +927,8 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
       );
     const sameInput =
       sameSpec
-      && activeModel !== null && sameModelChoice(activeModel, chosenModel)
-      && sameOptionalModelChoice(activeReadingModel, input.readingModel)
+      && activeModel !== null && sameModelAndEffort(activeModel, chosenModel)
+      && sameOptionalModelChoice(activeReadingModel, chosenReadingModel)
       && canonicalJson(activeGroups ?? null) === canonicalJson(storedGroups ?? null)
       && activeSources.length === plannedSources.length
       && activeSources.every((row, index) => {
@@ -940,7 +971,7 @@ export const requestCrossCase: ResearcherStep<'requestCrossCase'> = async (ws, _
       ...chosenModel,
       sourceInterviews: interviews.length,
       deletedInterviews: 0,
-      ...(input.readingModel !== undefined ? { readingModel: input.readingModel } : {}),
+      ...(chosenReadingModel !== undefined ? { readingModel: chosenReadingModel } : {}),
       ...(storedGroups !== undefined ? { groups: storedGroups } : {}),
     }),
     meta.activatedEpoch,

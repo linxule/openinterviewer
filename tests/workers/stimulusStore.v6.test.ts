@@ -847,7 +847,14 @@ describe('v6.6 observed stimuli, ephemeral stimulusImage turns, and saveRevision
     const stub = workspaceStub();
     const client = methodsClient();
     const html = '<!doctype html><html><body>Skew board</body></html>';
-    const caseNames = ['provider voice input only', 'provider interviewer voice only', 'device interviewer voice only', 'observeInteractions only'];
+    const caseNames = [
+      'provider voice input only',
+      'provider interviewer voice only',
+      'device interviewer voice only',
+      'observeInteractions only',
+      'non-legacy interview effort',
+      'non-legacy analysis effort',
+    ];
 
     for (const [index, name] of caseNames.entries()) {
       const studyId = crypto.randomUUID();
@@ -863,7 +870,11 @@ describe('v6.6 observed stimuli, ephemeral stimulusImage turns, and saveRevision
             ? { interviewerVoice: 'provider' }
             : index === 2
               ? { interviewerVoice: 'device' }
-              : { stimulus: { title: 'Observed', task: 'Try', source: { kind: 'html', stimulusId: put.stimulusId, sha256: put.sha256, observeInteractions: true } } };
+              : index === 3
+                ? { stimulus: { title: 'Observed', task: 'Try', source: { kind: 'html', stimulusId: put.stimulusId, sha256: put.sha256, observeInteractions: true } } }
+                : index === 4
+                  ? { conversationReasoning: 'high', models: { ...protocol().models, interview: { ...protocol().models.interview, effort: 'high' } } }
+                  : { models: { ...protocol().models, reading: { ...protocol().models.reading, effort: 'xhigh' } } };
 
       expect(await stub.saveRevisionV8({
         actor: EDITOR, studyId, expectedRevision: 1, protocol: protocol(overrides), idempotencyKey: `skew-v8-add-${index}-key`, now: T0 + 1,

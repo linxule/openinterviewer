@@ -4,17 +4,14 @@ import { StructuredProvider, type WireRequest } from './shared';
 import type { ReasoningEffort } from './effort';
 export { claudeOutputSchema } from './wireSchema';
 
-// Haiku 4.5 has neither adaptive thinking nor an effort setting; a study
-// saved with it runs without thinking.
-function takesEffort(model: string): boolean {
-  return !/^claude-haiku-4-5(?:$|-)/.test(model);
-}
-
-/** The reasoning members of a Messages request: adaptive thinking, its text omitted, at `effort`. */
-function reasoningMembers(model: string, effort: ReasoningEffort) {
-  return takesEffort(model)
-    ? { thinking: { type: 'adaptive' as const, display: 'omitted' as const }, output_config: { effort } }
-    : {};
+/** The reasoning members of a Messages request: adaptive thinking, its text omitted, at `effort` (`'none'` omits thinking). */
+function reasoningMembers(effort: ReasoningEffort) {
+  if (effort === 'none') return {};
+  const claudeEffort = effort === 'minimal' ? 'low' : effort;
+  return {
+    thinking: { type: 'adaptive' as const, display: 'omitted' as const },
+    output_config: { effort: claudeEffort },
+  };
 }
 
 export class ClaudeProvider extends StructuredProvider<'claude'> {
@@ -43,7 +40,7 @@ export class ClaudeProvider extends StructuredProvider<'claude'> {
   }
 
   protected async request(model: string, request: WireRequest<'claude'>, signal: AbortSignal) {
-    const reasoning = reasoningMembers(model, request.effort);
+    const reasoning = reasoningMembers(request.effort);
     const response = await this.client.messages.create({
       model,
       max_tokens: request.maxOutputTokens,

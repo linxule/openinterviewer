@@ -29,6 +29,12 @@ export class GeminiProvider extends StructuredProvider<'gemini'> {
   }
 
   protected async request(model: string, request: WireRequest<'gemini'>, signal: AbortSignal) {
+    const thinkingLevel =
+      request.effort === 'none'
+        ? undefined
+        : request.effort === 'max'
+          ? 'xhigh'
+          : request.effort;
     const response = await this.ai.interactions.create({
       model,
       input: request.images?.length
@@ -41,7 +47,10 @@ export class GeminiProvider extends StructuredProvider<'gemini'> {
       automatic_continuation: false,
       ...(request.system ? { system_instruction: request.system } : {}),
       response_format: { type: 'text', mime_type: 'application/json', schema: request.schema },
-      generation_config: { thinking_level: request.effort, max_output_tokens: request.maxOutputTokens },
+      generation_config: {
+        ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
+        max_output_tokens: request.maxOutputTokens,
+      },
     }, {
       timeout: request.deadlineMs,
       fetchOptions: { signal },
