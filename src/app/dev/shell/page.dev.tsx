@@ -6,7 +6,7 @@
 //
 //   /dev/shell?fixture=none|one|three|empty|stranger|signed-out&as=owner|editor|reader&at=<6.0 address>
 //
-// `at` is the address being shown (`/studies`, `/studies/study-classroom/protocol`,
+// `at` is the address being shown (`/studies`, `/studies/study-classroom/interview-protocol`,
 // `/studies/new` with `&project=`). Links to those addresses stay on this page,
 // so the shell can be walked; everything is forgotten on reload.
 
@@ -17,7 +17,7 @@ import AnalysisPage from '@/app/(researcher)/studies/[id]/analysis/page';
 import FilesPage from '@/app/(researcher)/studies/[id]/files/page';
 import InterviewPage from '@/app/(researcher)/studies/[id]/interviews/[n]/page';
 import InterviewsPage from '@/app/(researcher)/studies/[id]/interviews/page';
-import ProtocolPage from '@/app/(researcher)/studies/[id]/protocol/page';
+import InterviewProtocolPage from '@/app/(researcher)/studies/[id]/interview-protocol/page';
 import StudiesPage from '@/app/(researcher)/studies/page';
 import { NewStudy } from '@/components/shell/NewStudy';
 import ResearcherShell from '@/components/shell/ResearcherShell';
@@ -28,7 +28,7 @@ import { FIXTURES, ROLES, fixturePorts, type As, type Fixture } from './fixtures
 
 const PLACE_PAGES: Record<string, ReactNode> = {
   '': <OverviewPage />,
-  '/protocol': <ProtocolPage />,
+  '/interview-protocol': <InterviewProtocolPage />,
   '/interviews': <InterviewsPage />,
   '/analysis': <AnalysisPage />,
   '/files': <FilesPage />,
@@ -78,7 +78,7 @@ function DevShell() {
     event.preventDefault();
     go(href);
   };
-  const onNewStudySaved = useCallback((studyId: string) => go(`/studies/${studyId}/protocol`), [go]);
+  const onNewStudySaved = useCallback((studyId: string, destinationPath?: string) => go(destinationPath ?? `/studies/${studyId}/interview-protocol`), [go]);
 
   return (
     <PortsProvider value={ports}>

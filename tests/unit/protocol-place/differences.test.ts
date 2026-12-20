@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { protocolDifferences } from '@/components/protocol/versions/differences';
 import type { Protocol } from '@/lib/protocol/types';
-import { upgradedProtocol } from './fixtures';
+import { ANA, upgradedProtocol } from './fixtures';
 
 const withPrototype = (observeInteractions?: true): Protocol => ({
   ...upgradedProtocol(),
@@ -12,11 +12,11 @@ const withPrototype = (observeInteractions?: true): Protocol => ({
   },
 });
 
-describe('what a saved version and a draft say differently', () => {
+describe('what a saved version and an interview protocol draft say differently', () => {
   it('names a change to spoken interviewer questions, and none when off is only written differently', () => {
     const saved = upgradedProtocol();
     expect(protocolDifferences(saved, { ...saved, interviewerVoice: 'provider' })).toEqual([{
-      section: 'Settings',
+      section: 'Voice and unfinished interviews',
       voice: 'interface',
       lang: undefined,
       noun: undefined,
@@ -30,10 +30,33 @@ describe('what a saved version and a draft say differently', () => {
     const difference = protocolDifferences(withPrototype(), withPrototype(true));
     expect(difference).toHaveLength(1);
     expect(difference[0]).toMatchObject({
-      section: 'Prototype or artifact',
+      section: 'Prototype or stimulus',
       saved: [{ position: null, text: 'Observe prototype interactions: Off' }],
       draft: [{ position: null, text: 'Observe prototype interactions: On' }],
     });
     expect(protocolDifferences(withPrototype(true), withPrototype(true))).toEqual([]);
+  });
+
+  it('ignores non-interview slice differences (study framing and analysis protocol) that saveInterviewProtocol preserves', () => {
+    const saved = upgradedProtocol();
+    const withOrthogonalEdits: Protocol = {
+      ...saved,
+      name: 'Renamed on Overview',
+      researchQuestion: 'Updated research question on Overview?',
+      description: 'Updated study description.',
+      topicAreas: ['Updated topic'],
+      reading: {
+        focus: 'Updated reading focus in Analysis protocol.',
+        language: 'fr',
+        codebook: [{ id: 'code-1', label: 'Peer verification', definition: 'Checking with colleagues', addedBy: ANA.id }],
+      },
+      models: {
+        ...saved.models,
+        reading: { provider: 'claude', model: 'claude-sonnet-5-5' },
+        crossCase: { provider: 'claude', model: 'claude-sonnet-5-5' },
+        explore: { provider: 'claude', model: 'claude-sonnet-5-5' },
+      },
+    };
+    expect(protocolDifferences(saved, withOrthogonalEdits)).toEqual([]);
   });
 });

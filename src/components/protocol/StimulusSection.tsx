@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type ReactNode, type Ref } from 'react';
 import {
   Choice,
   Coordinate,
@@ -8,10 +8,9 @@ import {
   Field,
   Label,
   Outcome,
-  Section,
+  Stage,
   Verbatim,
   useOutcome,
-  type SectionFold,
 } from '@/components/ui';
 import { utf8Bytes } from '@/lib/byteSize';
 import { sha256Hex } from '@/lib/digest';
@@ -25,7 +24,7 @@ import {
 import { isSafeExternalStimulusUrl } from '@/lib/stimulus/bridge';
 import { TextArea, TextField } from './controls';
 import type { SentenceOffer } from './draftStore';
-import { PROTOCOL_COLUMN, SentenceOfferLine, type Change } from './sections';
+import { SentenceOfferLine, type Change } from './sections';
 import type { UploadStudyStimulus, UploadStudyStimulusReply } from './stimulusApi';
 import { S } from './strings';
 
@@ -110,7 +109,11 @@ export interface StimulusSectionProps {
   draft: Protocol;
   change: Change;
   canEdit: boolean;
-  fold: SectionFold;
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+  onContinue: () => void;
+  headingRef?: Ref<HTMLHeadingElement>;
   uploadStimulus: UploadStudyStimulus;
   onInlineHtml: (stimulusId: string, html: string) => void;
   usedOffers: readonly SentenceOffer[];
@@ -125,7 +128,11 @@ export function StimulusSection({
   draft,
   change,
   canEdit,
-  fold,
+  open,
+  onOpen,
+  onClose,
+  onContinue,
+  headingRef,
   uploadStimulus,
   onInlineHtml,
   usedOffers,
@@ -188,10 +195,20 @@ export function StimulusSection({
     if (draft.stimulus.source.kind === 'html') remembered.current.html = draft.stimulus.source;
   }, [draft.stimulus]);
 
+  const summary = stimulusSummary(draft);
+
   if (!canEdit) {
     const stimulus = draft.stimulus;
     return (
-      <Section id="stimulus" title={s.title} fold={fold} className={PROTOCOL_COLUMN}>
+      <Stage
+        id="stimulus"
+        step={2}
+        title={s.title}
+        open={open}
+        canEdit={false}
+        headingRef={headingRef}
+        summary={summary}
+      >
         {!stimulus ? (
           <p className={muted}>{s.none}</p>
         ) : (
@@ -229,7 +246,7 @@ export function StimulusSection({
             ) : null}
           </dl>
         )}
-      </Section>
+      </Stage>
     );
   }
 
@@ -355,7 +372,20 @@ export function StimulusSection({
     : undefined;
 
   return (
-    <Section id="stimulus" title={s.title} intro={s.intro} fold={fold} className={PROTOCOL_COLUMN}>
+    <Stage
+      id="stimulus"
+      step={2}
+      title={s.title}
+      intro={s.intro}
+      open={open}
+      onOpen={onOpen}
+      onClose={onClose}
+      onContinue={onContinue}
+      continueLabel={S.actions.continue}
+      headingRef={headingRef}
+      summary={summary}
+      canEdit
+    >
       <Choice
         legend={s.mode}
         value={mode}
@@ -463,6 +493,6 @@ export function StimulusSection({
           />
         </div>
       ) : null}
-    </Section>
+    </Stage>
   );
 }

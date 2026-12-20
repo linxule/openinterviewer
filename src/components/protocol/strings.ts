@@ -1,11 +1,10 @@
-// Every word the Protocol place shows a researcher. The researcher interface is
-// English in 6.0; gathering its words here keeps a later translation contained.
-// Participant words are never here: they are the study's own, or come from
-// the protocol's starting texts.
+// Every word the Interview protocol place shows a researcher. The researcher
+// interface is English in 6.x; gathering its words here keeps a later
+// translation contained. Participant words are never here: they are the study's
+// own, or come from the protocol's starting texts.
 
 import { languageName, type InterviewLanguage } from '@/lib/i18n/languages';
-import type { Job } from '@/lib/protocol/types';
-import type { GuideItem } from '@/lib/protocol/types';
+import type { GuideItem, Job } from '@/lib/protocol/types';
 import type { InterviewerVoiceMode, VoiceInputMode } from '@/types';
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -19,16 +18,22 @@ export const optionWords = (option: OptionCopy): string =>
   option.description ? `${option.label} · ${option.description}` : option.label;
 
 export const S = {
-  heading: 'Protocol',
+  heading: 'Interview protocol',
 
   version: {
     notSaved: 'Not saved yet',
     startedFrom: (number: number) => `Your draft started from version ${number}`,
   },
 
+  framing: {
+    noQuestion: 'No research question set yet.',
+    editOnOverview: 'Edit study name, color, or research question on Overview',
+  },
 
   actions: {
-    tryIt: 'Try it',
+    tryIt: 'Try interview',
+    downloadMarkdown: 'Download protocol (.md)',
+    continue: 'Continue',
     save: 'Save',
     saving: 'Saving…',
     done: 'Done',
@@ -61,8 +66,7 @@ export const S = {
   },
 
   models: {
-    title: 'Models',
-    allSame: (label: string) => `The interviewer and every reading use ${label}.`,
+    title: 'Interviewer model',
     one: {
       interview: (label: string) => `The interviewer uses ${label}.`,
       reading: (label: string) => `Reading each interview uses ${label}.`,
@@ -70,19 +74,19 @@ export const S = {
       explore: (label: string) => `Answering your questions about transcripts uses ${label}.`,
     } satisfies Record<Job, (label: string) => string>,
     chooseFor: {
-      all: 'Model for everything',
       interview: 'Interviewer model',
-      reading: 'Reading model',
-      crossCase: 'Comparison model',
-      explore: 'Questions model',
-    } satisfies Record<Job | 'all', string>,
+    },
     change: 'Change',
-    eachPart: 'Choose a model for each part',
-    oneForAll: 'Use one model for everything',
     other: 'A model not listed',
     otherProvider: 'Service',
     otherId: 'Model identifier',
     unlisted: 'a model not in this list',
+  },
+
+  consentStage: {
+    title: 'Participant consent and ending',
+    intro: 'The languages participants can choose, what they read and accept before starting, and what they read when the interview ends.',
+    blocksCount: (count: number) => plural(count, 'consent block', 'consent blocks'),
   },
 
   consent: {
@@ -108,6 +112,12 @@ export const S = {
   guide: {
     title: 'Interview guide',
     intro: 'Given to the interviewer as what to ask or explore, in this order. Questions are asked in turn; aspects are explored as the conversation leads.',
+    empty: 'No items in the guide yet.',
+    itemsCount: (count: number) => plural(count, 'item', 'items'),
+    preview: 'Protocol preview',
+    untitledItem: 'Untitled item',
+    required: 'required',
+    optional: 'optional',
     kind: {
       opening: 'Opening',
       question: 'Question',
@@ -144,6 +154,12 @@ export const S = {
     addedGuide: (count: number) => `Added ${plural(count, 'item', 'items')} to the guide.`,
   },
 
+  interviewerStage: {
+    title: 'Live AI interviewer',
+    intro: 'How the interviewer asks questions, which model conducts the conversation, and how long it thinks before replying.',
+    instructionsCount: (count: number) => plural(count, 'instruction', 'instructions'),
+  },
+
   instructions: {
     title: 'Interviewer instructions',
     intro: 'How to ask, in your words. The interviewer reads these before the guide.',
@@ -160,25 +176,22 @@ export const S = {
     field: 'Thank-you text',
     contact: 'Contact',
     preview: 'What a participant reads at the end',
+    showPreview: 'Show what a participant reads at the end',
+    hidePreview: 'Hide what a participant reads at the end',
     noText: (language: InterviewLanguage) => `No ${languageName(language)} text yet`,
   },
 
   about: {
     title: 'About this study',
-    intro: 'Given to the interviewer and to readings. Participants see only the name, as the consent page heading.',
     name: 'Study name',
     color: 'Color',
     researchQuestion: 'Research question',
     description: 'Description',
     topics: 'Topics',
-    topic: (index: number) => `topic ${index + 1}`,
-    topicField: 'Topic',
-    addTopic: 'Add a topic',
-    summary: (researchQuestion: string) => researchQuestion.trim() === '' ? 'No research question yet.' : researchQuestion.trim(),
   },
 
   stimulus: {
-    title: 'Prototype or artifact',
+    title: 'Prototype or stimulus',
     intro: 'An interactive prototype or web address shown beside the interview. Milestones it reports travel with the next answer.',
     none: 'None.',
     untitled: 'Untitled prototype',
@@ -216,13 +229,11 @@ export const S = {
 
   codebook: {
     title: 'Codebook',
-    intro: 'The codes a reading may give a passage. Participants see no change when it changes.',
-    empty: 'No codes yet.',
-    code: (index: number) => `code ${index + 1}`,
-    label: 'Code',
-    definition: 'Definition (optional)',
-    add: 'Add a code',
-    summary: (labels: string[]) => (labels.length === 0 ? 'No codes yet.' : `${plural(labels.length, 'code', 'codes')}: ${labels.join(', ')}`),
+  },
+
+  voiceStage: {
+    title: 'Voice and unfinished interviews',
+    intro: 'How participants and the interviewer speak, and what happens when someone stops before the end.',
   },
 
   settings: {
@@ -259,10 +270,11 @@ export const S = {
       provider: { label: 'AI voice service', description: 'Questions spoken aloud' },
       device: { label: 'Participant’s browser', description: 'Spoken aloud on their computer' },
     } satisfies Record<InterviewerVoiceMode, OptionCopy>,
-    interviewerVoiceShort: {
+    interviewerVoiceSummary: {
+      off: 'questions shown as text',
       provider: 'questions spoken by an AI voice service',
       device: 'questions spoken by the browser',
-    } satisfies Record<Exclude<InterviewerVoiceMode, 'off'>, string>,
+    } satisfies Record<InterviewerVoiceMode, string>,
     unfinished: 'Unfinished interviews',
     unfinishedMode: {
       discard: { label: 'Discard', description: 'Delete what was said if someone stops partway' },
@@ -272,9 +284,6 @@ export const S = {
     sentence: 'The matching sentence for the consent page:',
     addSentence: 'Add this sentence to the consent page',
     addedSentence: (index: number) => `Added as block ${index + 1}.`,
-    reading: 'Reading',
-    focus: 'Reading instructions',
-    readingLanguage: 'Reading language',
   },
 
   save: {
@@ -313,7 +322,7 @@ export const S = {
     at: (side: string, noun: string | undefined, position: number | null) =>
       position !== null && noun ? `${side}, ${noun} ${position}` : side,
     absent: (label: string, nothing: string) => `${label}: ${nothing}`,
-    noun: { block: 'block', item: 'item', code: 'code' },
+    noun: { block: 'block', item: 'item' },
     useSaved: 'Use saved version',
     saveMine: 'Save my draft as the next version',
     same: 'Your draft and the saved version say the same thing.',
@@ -333,7 +342,7 @@ export const S = {
     upgrade: 'written by the upgrade to 6.0',
     interviews: (count: number) => `${count} ${count === 1 ? 'interview' : 'interviews'}`,
     inProgress: (count: number) => `${count} in progress`,
-    heading: (number: number) => `Protocol, version ${number}`,
+    heading: (number: number) => `Interview protocol, version ${number}`,
     asItStood: (current: number) => `The current version is ${current}. An earlier version stays as it was saved and cannot be changed.`,
     back: 'Back to the current version',
     notThere: (number: number) => `There is no version ${number} of this study.`,

@@ -27,9 +27,11 @@ const THEMES = ['paper', 'night'];
 const region = (page, name) => page.getByRole('region', { name, exact: true });
 
 async function rewriteFirstQuestion(page, words) {
-  await region(page, 'Interview guide').getByRole('button', { name: /How did you first come to use/ }).click();
+  const openGuide = page.getByRole('button', { name: 'Change Interview guide' });
+  if (await openGuide.count()) await openGuide.click();
+  await region(page, '1. Interview guide').getByRole('button', { name: /How did you first come to use/ }).click();
   await page.getByRole('textbox', { name: 'What to ask' }).fill(words);
-  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
 }
 
 /** Each shot: a page, and what a person does on it before the picture is taken. */
@@ -41,6 +43,7 @@ const SHOTS = [
     name: 'day10-french-missing',
     path: '?fixture=day10&as=owner',
     async act(page) {
+      await page.getByRole('button', { name: 'Change Participant consent and ending' }).click();
       const consent = region(page, 'Consent page');
       await consent.getByRole('radio', { name: 'French' }).check({ force: true });
       await consent.getByRole('button', { name: /Cette étude demande/ }).first().click();
@@ -62,15 +65,15 @@ const SHOTS = [
     name: 'day10-settings-open',
     path: '?fixture=day10&as=editor',
     async act(page) {
-      await page.getByRole('button', { name: 'Show Settings' }).click();
-      await region(page, 'Settings').getByRole('button', { name: /^Change/ }).first().click();
+      await page.getByRole('button', { name: 'Change Live AI interviewer' }).click();
+      await page.getByRole('button', { name: 'Change, interviewer model' }).click();
     },
   },
   {
     name: 'day10-try-it',
     path: '?fixture=day10&as=owner',
     async act(page) {
-      await page.getByRole('button', { name: 'Try it' }).click();
+      await page.getByRole('button', { name: 'Try interview' }).first().click();
       await page.getByRole('button', { name: /I consent/ }).click();
       await page.getByRole('log').getByText(/./).first().waitFor();
       await page.getByRole('textbox').fill('I teach chemistry. A colleague showed me how she used it to write practice questions.');
@@ -142,17 +145,19 @@ async function twoTabs(context, suffix) {
     await tab.goto(address);
     await prepare(tab);
   }
+  await a.getByRole('button', { name: 'Change Participant consent and ending' }).click();
   const consentA = region(a, 'Consent page');
   await consentA.getByRole('button', { name: /This study asks secondary teachers/ }).click();
   await consentA.getByRole('textbox', { name: /^Block text/ }).fill('Written in tab A: this study asks teachers about AI in lessons.');
-  await a.getByRole('button', { name: 'Done' }).click();
+  await a.getByRole('button', { name: 'Done', exact: true }).click();
   await rewriteFirstQuestion(b, 'Written in tab B: when did AI first come into a lesson?');
 
   await b.reload();
   await prepare(b);
   await b.getByText(/Restored your unsaved changes/).waitFor();
+  await b.getByRole('button', { name: 'Change Participant consent and ending' }).click();
   if (await region(b, 'Consent page').getByText('Written in tab A', { exact: false }).count()) throw new Error('tab B shows tab A’s draft');
-  await region(b, 'Interview guide').getByText('Written in tab B', { exact: false }).waitFor();
+  await region(b, '1. Interview guide').getByText('Written in tab B', { exact: false }).waitFor();
 
   await a.getByRole('button', { name: 'Save' }).click();
   await a.getByText(/^Saved as version 4\./).waitFor();

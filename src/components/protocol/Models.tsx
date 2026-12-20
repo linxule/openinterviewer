@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Button, ChoiceList, Coordinate, Facts } from '@/components/ui';
-import { JOBS, type Job, type ModelChoice, type Protocol } from '@/lib/protocol/types';
+import type { ModelChoice, Protocol } from '@/lib/protocol/types';
 import { DEFAULT_MODEL_BY_PROVIDER, PROVIDER_MODELS, PROVIDER_OPTIONS } from '@/lib/providerRegistry';
 import type { AIProviderType } from '@/types';
 import { Select, TextField } from './controls';
@@ -16,11 +16,6 @@ export function modelName(choice: ModelChoice): string {
 
 const providerName = (provider: AIProviderType) => PROVIDER_OPTIONS.find((option) => option.id === provider)?.label ?? provider;
 
-const same = (a: ModelChoice, b: ModelChoice) => a.provider === b.provider && a.model === b.model;
-
-/** True when every job uses one model, which is the ordinary case. */
-export const oneModel = (draft: Protocol) => JOBS.every((job) => same(draft.models[job], draft.models.interview));
-
 /** The model as a fact under its sentence: the identifier sent to the service, and the service. */
 function ModelFact({ choice }: { choice: ModelChoice }) {
   return (
@@ -29,56 +24,49 @@ function ModelFact({ choice }: { choice: ModelChoice }) {
 }
 
 /**
- * Which model does what, in sentences: "The interviewer and every reading use
- * Gemini 4 Neon." The identifier is shown as a fact under the sentence. A
- * researcher changes it by choosing among named models, in place.
+ * Which model conducts the live interview, in a plain sentence: "The interviewer
+ * uses Gemini 4 Neon." The identifier is shown as a fact under the sentence. A
+ * researcher changes it by choosing among named models, in place. Analysis
+ * models belong to Analysis protocol.
  */
 export function Models({ draft, change, canEdit }: { draft: Protocol; change: Change; canEdit: boolean }) {
-  const [perJob, setPerJob] = useState(() => !oneModel(draft));
-  const [choosing, setChoosing] = useState<Job | 'all' | null>(null);
-  const rows: { key: Job | 'all'; sentence: string; choice: ModelChoice }[] = perJob
-    ? JOBS.map((job) => ({ key: job, sentence: S.models.one[job](modelName(draft.models[job])), choice: draft.models[job] }))
-    : [{ key: 'all', sentence: S.models.allSame(modelName(draft.models.interview)), choice: draft.models.interview }];
+  const [choosing, setChoosing] = useState(false);
+  const choice = draft.models.interview;
+  const sentence = S.models.one.interview(modelName(choice));
 
-  const choose = (key: Job | 'all', choice: ModelChoice) =>
+  const choose = (next: ModelChoice) =>
     change((d) => ({
       ...d,
-      models: key === 'all'
-        ? Object.fromEntries(JOBS.map((job) => [job, choice])) as Protocol['models']
-        : { ...d.models, [key]: choice },
+      models: { ...d.models, interview: next },
     }));
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2">
       <h3 className="font-sans text-body font-semibold text-ink-900">{S.models.title}</h3>
-      <ul className="space-y-3">
-        {rows.map((row) => (
-          <li key={row.key} className="space-y-1">
-            <div className="flex flex-wrap items-baseline gap-x-3">
-              <p className="font-sans text-body text-ink-900">{row.sentence}</p>
-              {canEdit && choosing !== row.key ? (
-                <Button variant="text" aria-label={`${S.models.change}, ${S.models.chooseFor[row.key].toLowerCase()}`} onClick={() => setChoosing(row.key)}>
-                  {S.models.change}
-                </Button>
-              ) : null}
-            </div>
-            <ModelFact choice={row.choice} />
-            {canEdit && choosing === row.key ? (
-              <ModelPicker
-                legend={S.models.chooseFor[row.key]}
-                value={row.choice}
-                onChoose={(choice) => choose(row.key, choice)}
-                onDone={() => setChoosing(null)}
-              />
-            ) : null}
-          </li>
-        ))}
-      </ul>
-      {canEdit && (!perJob || oneModel(draft)) ? (
-        <Button variant="text" onClick={() => { setPerJob(!perJob); setChoosing(null); }}>
-          {perJob ? S.models.oneForAll : S.models.eachPart}
-        </Button>
-      ) : null}
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-baseline gap-x-3">
+          <p className="font-sans text-body text-ink-900">{sentence}</p>
+          {canEdit && !choosing ? (
+            <Button
+              id="interviewer-model-change"
+              variant="text"
+              aria-label={`${S.models.change}, ${S.models.chooseFor.interview.toLowerCase()}`}
+              onClick={() => setChoosing(true)}
+            >
+              {S.models.change}
+            </Button>
+          ) : null}
+        </div>
+        <ModelFact choice={choice} />
+        {canEdit && choosing ? (
+          <ModelPicker
+            legend={S.models.chooseFor.interview}
+            value={choice}
+            onChoose={choose}
+            onDone={() => setChoosing(false)}
+          />
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -87,8 +75,8 @@ const OTHER = 'other';
 
 /**
  * One model, chosen: the named models of each service as one radio group, then
- * a way to type an identifier the list lacks. The protocol's per-job rows and
- * a place that asks one model for one run (a new reading) use the same list.
+ * a way to type an identifier the list lacks. The protocol's interviewer model
+ * and a place that asks one model for one run (a new reading) use the same list.
  */
 export function ModelPicker({ legend, value, onChoose, onDone }: {
   legend: string;
@@ -132,7 +120,7 @@ export function ModelPicker({ legend, value, onChoose, onDone }: {
               options={PROVIDER_OPTIONS.map((option) => ({ value: option.id, label: option.label }))}
               onChange={(provider) => onChoose({ provider, model: DEFAULT_MODEL_BY_PROVIDER[provider] })}
             />
-            <TextField mono label={S.models.otherId} value={value.model} onChange={(model) => onChoose({ ...value, model })} />
+            <TextField id="interviewer-model-id" mono label={S.models.otherId} value={value.model} onChange={(model) => onChoose({ ...value, model })} />
           </div>
         ) : null}
       </ChoiceList>

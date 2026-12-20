@@ -1,11 +1,11 @@
-// What a saved version and a draft say differently, as text, for the screen a
-// researcher sees when someone else saved first. Computed for display only,
-// by position and text: there is no block id, so a block that was moved, or
-// moved and edited, shows as removed from one place and added at another.
-// Nothing here merges.
+// What a saved version and an Interview protocol draft say differently, as text,
+// for the screen a researcher sees when someone else saved conflicting changes
+// to the interview protocol slice first. Computed for display only, by position
+// and text; non-interview slices (study framing and analysis protocol) are
+// excluded because `saveInterviewProtocol` preserves the server's values for them.
 
 import { languageName, LANGUAGE_TAGS, type InterviewLanguage } from '@/lib/i18n/languages';
-import { JOBS, type GuideItem, type LocalizedText, type Protocol } from '@/lib/protocol/types';
+import type { GuideItem, LocalizedText, Protocol } from '@/lib/protocol/types';
 import { modelName } from '../Models';
 import { optionWords, S } from '../strings';
 
@@ -46,7 +46,7 @@ export function guideItemText(item: GuideItem): string {
 const listed = (at: number) => at + 1;
 const unlisted = () => null;
 
-/** The protocol as named lists of text, in the order the place shows them. */
+/** The interview protocol slice as named lists of text, in the order the 5 stages show them. */
 function sections(protocol: Protocol, languages: Protocol['languages']): Listed[] {
   const consent = languages.map((language): Listed => ({
     section: `${S.consent.title} (${languageName(language)})`,
@@ -68,16 +68,7 @@ function sections(protocol: Protocol, languages: Protocol['languages']): Listed[
   }));
   const s = S.settings;
   return [
-    {
-      section: S.about.title,
-      lines: [
-        `${S.about.name}: ${protocol.name}`,
-        `${S.about.researchQuestion}: ${protocol.researchQuestion}`,
-        `${S.about.description}: ${protocol.description}`,
-        `${S.about.topics}: ${protocol.topicAreas.join(' · ')}`,
-      ],
-      position: unlisted,
-    },
+    { section: S.guide.title, lines: protocol.guide.map(guideItemText), position: listed, noun: S.stale.noun.item },
     {
       section: S.stimulus.title,
       lines: protocol.stimulus
@@ -85,7 +76,7 @@ function sections(protocol: Protocol, languages: Protocol['languages']): Listed[
             `${S.stimulus.titleField}: ${protocol.stimulus.title}`,
             `${S.stimulus.taskField}: ${protocol.stimulus.task}`,
             ...(protocol.stimulus.source.kind === 'url'
-              ? [`${S.stimulus.modeOption.url}: ${protocol.stimulus.source.url}`]
+              ? [`${S.stimulus.modeOption.url}: ${protocol.stimulus.source.url.trim()}`]
               : [
                   `${S.stimulus.modeOption.html}: ${protocol.stimulus.source.stimulusId} (${protocol.stimulus.source.sha256.slice(0, 12)})`,
                   `${S.stimulus.observeLabel}: ${S.stimulus.observeState[protocol.stimulus.source.observeInteractions ? 'on' : 'off']}`,
@@ -94,28 +85,33 @@ function sections(protocol: Protocol, languages: Protocol['languages']): Listed[
         : [S.stimulus.none],
       position: unlisted,
     },
-    ...consent,
-    { section: S.guide.title, lines: protocol.guide.map(guideItemText), position: listed, noun: S.stale.noun.item },
     { section: S.instructions.title, lines: protocol.instructions.map((block) => `${block.title}\n${block.text}`), position: listed, noun: S.stale.noun.item },
-    ...thankYou,
     {
-      section: S.codebook.title,
-      lines: protocol.reading.codebook.map((code) => `${code.label}${code.definition ? `: ${code.definition}` : ''}`),
-      position: listed,
-      noun: S.stale.noun.code,
+      section: S.interviewerStage.title,
+      lines: [
+        S.models.one.interview(`${modelName(protocol.models.interview)} (${protocol.models.interview.model})`),
+        `${s.reasoning}: ${optionWords(s.reasoningLevel[protocol.conversationReasoning])}`,
+      ],
+      position: unlisted,
     },
     {
-      section: s.title,
+      section: s.languages,
+      lines: [`${s.languages}: ${protocol.languages.map(languageName).join(', ')}`],
+      position: unlisted,
+    },
+    ...consent,
+    ...thankYou,
+    {
+      section: S.thankYou.contact,
+      lines: [`${S.thankYou.contact}: ${protocol.researcherContact?.trim() ?? ''}`],
+      position: unlisted,
+    },
+    {
+      section: S.voiceStage.title,
       lines: [
-        `${s.languages}: ${protocol.languages.map(languageName).join(', ')}`,
-        ...JOBS.map((job) => S.models.one[job](`${modelName(protocol.models[job])} (${protocol.models[job].model})`)),
-        `${s.reasoning}: ${optionWords(s.reasoningLevel[protocol.conversationReasoning])}`,
         `${s.voice}: ${optionWords(s.voiceMode[protocol.voice])}`,
         `${s.interviewerVoice}: ${optionWords(s.interviewerVoiceMode[protocol.interviewerVoice ?? 'off'])}`,
         `${s.unfinished}: ${optionWords(s.unfinishedMode[protocol.unfinished])}`,
-        `${S.thankYou.contact}: ${protocol.researcherContact ?? ''}`,
-        `${s.focus}: ${protocol.reading.focus}`,
-        `${s.readingLanguage}: ${languageName(protocol.reading.language)}`,
       ],
       position: unlisted,
     },
@@ -144,7 +140,7 @@ function unmatched(a: string[], b: string[]): { a: number[]; b: number[] } {
   return { a: left, b: right };
 }
 
-/** Each section where the saved version and the draft differ, with the lines that differ on each side. */
+/** Each interview-protocol section where the saved version and the draft differ, with the lines that differ on each side. */
 export function protocolDifferences(saved: Protocol, draft: Protocol): Difference[] {
   const languages = [...new Set([...saved.languages, ...draft.languages])] as Protocol['languages'];
   const before = sections(saved, languages);

@@ -6,12 +6,12 @@ import { ProtocolPlace, protocolHeading } from '@/components/protocol/ProtocolPl
 import { StudyPlace, type StudyInPlace } from '@/components/shell/Study';
 import { usePorts } from '@/components/shell/ports';
 
-function Protocol() {
+function InterviewProtocol() {
   // `?version=3` is an earlier version, opened as it was saved.
   const asked = useSearchParams().get('version') ?? '';
   const viewing = /^[1-9]\d{0,8}$/.test(asked) ? Number(asked) : null;
   return (
-    <StudyPlace place="protocol" heading={(current) => protocolHeading(viewing, current.revision)}>
+    <StudyPlace place="interview-protocol" heading={(current) => protocolHeading(viewing, current.revision)}>
       {(study) => <InFrame {...study} viewing={viewing} />}
     </StudyPlace>
   );
@@ -19,7 +19,7 @@ function Protocol() {
 
 function InFrame({ frame, person, found, refresh, viewing }: StudyInPlace & { viewing: number | null }) {
   const { protocol, requestTurn } = usePorts();
-  const address = `/studies/${found.study.id}/protocol`;
+  const address = `/studies/${found.study.id}/interview-protocol`;
   return (
     <ProtocolPlace
       key={found.study.id}
@@ -36,10 +36,10 @@ function InFrame({ frame, person, found, refresh, viewing }: StudyInPlace & { vi
   );
 }
 
-export default function ProtocolPage() {
+export default function InterviewProtocolPage() {
   return (
     <Suspense>
-      <Protocol />
+      <InterviewProtocol />
     </Suspense>
   );
 }

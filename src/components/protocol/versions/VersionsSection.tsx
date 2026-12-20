@@ -11,8 +11,8 @@ import { savedBy } from './people';
 /**
  * The study's versions, newest first: who saved each and when, and the
  * interviews that ran under it. Each row opens that version as it was saved.
- * Folded like the other sections a researcher does not need on every visit;
- * the list is asked for when it is opened, and again after a save.
+ * Rendered quietly at the foot only once more than one version exists (`current > 1`);
+ * the list is asked for when opened, and again after a save.
  */
 export function VersionsSection({ port, studyId, current, versionHref }: {
   port: ProtocolPort;
@@ -25,7 +25,7 @@ export function VersionsSection({ port, studyId, current, versionHref }: {
   const [listed, setListed] = useState<{ for: number; revisions: RevisionSummary[]; people: Person[] } | 'failed' | null>(null);
 
   useEffect(() => {
-    if (!open || current === 0) return;
+    if (!open || current <= 1) return;
     let live = true;
     void port.listRevisions({ studyId }).then((reply) => {
       if (live) setListed(reply.status === 'revisions' ? { for: current, revisions: reply.revisions, people: reply.people } : 'failed');
@@ -33,8 +33,9 @@ export function VersionsSection({ port, studyId, current, versionHref }: {
     return () => { live = false; };
   }, [open, port, studyId, current]);
 
-  if (current === 0) return null;
+  if (current <= 1) return null;
   const shown = listed && listed !== 'failed' && listed.for === current ? listed : null;
+  if (shown && shown.revisions.length <= 1) return null;
   const revisions = shown ? [...shown.revisions].sort((a, b) => b.revision - a.revision) : null;
   const people = shown?.people ?? [];
 

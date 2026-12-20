@@ -193,22 +193,28 @@ function study(fixture: Fixture): MemoryStudy {
 /** With `someoneFirst`, Ben saves a version before this person's first save, so that save meets the "someone else saved" screen. */
 function savingFirst(holder: StudyHolder, port: ProtocolPort): ProtocolPort {
   let pending = true;
+  const injectConcurrentSave = () => {
+    if (!pending) return;
+    pending = false;
+    const current = holder.get();
+    const latest = current.revisions.at(-1);
+    if (latest) {
+      const theirs = structuredClone(latest.protocol);
+      theirs.consent.blocks[0].text.en = `${theirs.consent.blocks[0].text.en} Recordings are not kept.`;
+      dropFeedbackQuestion(theirs);
+      current.revisions.push({ studyId: current.studyId, revision: latest.revision + 1, createdAt: Date.now(), createdBy: { by: BEN.id }, protocol: theirs });
+      holder.set(current);
+    }
+  };
   return {
     ...port,
     async saveRevision(input) {
-      if (pending) {
-        pending = false;
-        const current = holder.get();
-        const latest = current.revisions.at(-1);
-        if (latest) {
-          const theirs = structuredClone(latest.protocol);
-          theirs.consent.blocks[0].text.en = `${theirs.consent.blocks[0].text.en} Recordings are not kept.`;
-          dropFeedbackQuestion(theirs);
-          current.revisions.push({ studyId: current.studyId, revision: latest.revision + 1, createdAt: Date.now(), createdBy: { by: BEN.id }, protocol: theirs });
-          holder.set(current);
-        }
-      }
+      injectConcurrentSave();
       return port.saveRevision(input);
+    },
+    async saveInterviewProtocol(input) {
+      injectConcurrentSave();
+      return port.saveInterviewProtocol(input);
     },
   };
 }

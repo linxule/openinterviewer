@@ -46,9 +46,10 @@ const SHOTS = [
     name: 'someone-saved',
     path: '/dev/protocol?fixture=day10&as=owner&someone-first',
     async act(page) {
-      await page.getByRole('region', { name: 'Interview guide', exact: true }).getByRole('button', { name: /How did you first come to use/ }).click();
+      await page.getByRole('button', { name: 'Change Interview guide' }).click();
+      await page.getByRole('region', { name: '1. Interview guide', exact: true }).getByRole('button', { name: /How did you first come to use/ }).click();
       await page.getByRole('textbox', { name: 'What to ask' }).fill('When did an AI tool first come into one of your lessons?');
-      await page.getByRole('button', { name: 'Done' }).click();
+      await page.getByRole('button', { name: 'Done', exact: true }).click();
       await page.getByRole('button', { name: 'Save' }).click();
       await page.getByText(/Ben Okafor saved version 4 while you were editing/).waitFor();
     },
@@ -57,14 +58,15 @@ const SHOTS = [
     name: 'settings-open',
     path: '/dev/protocol?fixture=day10&as=editor',
     async act(page) {
-      await page.getByRole('button', { name: 'Show Settings' }).click();
-      await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('button', { name: /^Change/ }).first().click();
+      await page.getByRole('button', { name: 'Change Live AI interviewer' }).click();
+      await page.getByRole('button', { name: 'Change, interviewer model' }).click();
     },
   },
   {
     name: 'french-missing',
     path: '/dev/protocol?fixture=day10&as=owner',
     async act(page) {
+      await page.getByRole('button', { name: 'Change Participant consent and ending' }).click();
       const consent = page.getByRole('region', { name: 'Consent page', exact: true });
       await consent.getByRole('radio', { name: 'French' }).check({ force: true });
       await consent.getByRole('button', { name: /Cette étude demande/ }).first().click();
@@ -77,7 +79,7 @@ const SHOTS = [
     name: 'try-it',
     path: '/dev/protocol?fixture=day10&as=owner',
     async act(page) {
-      await page.getByRole('button', { name: 'Try it' }).click();
+      await page.getByRole('button', { name: 'Try interview' }).first().click();
       await page.getByRole('button', { name: /I consent/ }).click();
       await page.getByRole('log').getByText(/./).first().waitFor();
       await page.getByRole('textbox').fill('I teach chemistry. A colleague showed me how she used it to write practice questions.');
