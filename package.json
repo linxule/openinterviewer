@@ -44,13 +44,13 @@
     "eval": "vitest run --config tests/eval/vitest.config.mts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.21.0",
-    "@google/genai": "^3.9.0",
-    "@openrouter/sdk": "1.5.233",
+    "@anthropic-ai/sdk": "^1.24.0",
+    "@google/genai": "^3.12.0",
+    "@openrouter/sdk": "1.5.273",
     "clsx": "^2.1.1",
     "jose": "^6.3.1",
     "next": "^16.5.1",
-    "openai": "^7.74.1",
+    "openai": "^7.80.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
